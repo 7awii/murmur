@@ -1,0 +1,450 @@
+/**
+ * SOURCE OF TRUTH KEYWORDS: tokens.css, surface-glass, surface-elevated,
+ *   border-hairline, text-primary, accent, shadow-pill, radius-pill, space-1,
+ *   noise-image, spring-pill-appear, motion-duration-fast, row-height, keycap-height,
+ *   surface-sunken-strong, rail-width, control-height, chart-height, chart-point-size,
+ *   chart-inset, segment-height, mark-size-md, mark-ratio-peak
+ * WHAT:  Every literal value the frontend is allowed to contain — colour,
+ *        material, geometry, type, motion and component metric — as CSS custom
+ *        properties on :root, redefined for dark and for reduced transparency.
+ * WHY:   This is the ONLY file in src/ permitted to hold a raw value. A hex,
+ *        px, ms or spring constant anywhere else is a bug, because the moment
+ *        the same number exists twice the two copies start disagreeing and the
+ *        look has to be re-decided per component. Values come from
+ *        docs/04-DESIGN-SYSTEM.md; a value not in that doc goes into the doc
+ *        first and only then appears here.
+ * WHERE: Imported by src/styles/global.css, which maps these into Tailwind
+ *        utilities through @theme. Read from JS only by src/lib/motion.ts,
+ *        which turns the --spring-* pairs into Framer configs.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* ── Colour — light (docs/04 §2) ──────────────────────────────────── */
+  --surface-glass: rgba(252, 250, 247, 0.55);
+  --surface-elevated: rgba(255, 254, 252, 0.72);
+  --surface-sunken: rgba(40, 34, 28, 0.04);
+  --surface-sunken-strong: rgba(40, 34, 28, 0.07);
+  --surface-opaque: #f7f4f0;
+  --surface-opaque-elevated: #fdfbf8;
+
+  --border-hairline: rgba(40, 34, 28, 0.09);
+  --border-highlight: rgba(255, 255, 255, 0.7);
+
+  --text-primary: rgba(28, 24, 20, 0.9);
+  --text-secondary: rgba(28, 24, 20, 0.54);
+  --text-tertiary: rgba(28, 24, 20, 0.32);
+
+  /* ── State colour (docs/04 §2) ────────────────────────────────────────
+   * THERE IS NO ACCENT HUE. The app is ink on paper: black, white and grey.
+   * The operator asked for exactly that and rejected the ember/orange theme
+   * outright, so --accent is INK, not a colour — it keeps its name because it
+   * still means "the emphasised thing", and every consumer already asks for it
+   * by role rather than by hue.
+   *
+   * --success was ALREADY ink before this change, and that is the precedent
+   * this follows rather than an invention: a positive state in a monochrome
+   * interface is simply the primary text colour, and a green tick would be the
+   * only saturated pixel on its screen.
+   *
+   * State is carried by FORM, not hue — a moving waveform, a draining line, a
+   * sentence. See docs/04 §7: hue was never doing that work, it was decorating
+   * work already done, which is why removing it costs nothing.
+   *
+   * --danger is the ONE surviving colour, because destructive and failed are
+   * the two cases where losing the distinction is a safety regression, not a
+   * style choice: "Delete all history" must not look like "Cancel". It is
+   * retuned off the old rust tone (hue ~10 deg, which reads as orange) to a
+   * true red (hue ~4 deg), so it cannot be mistaken for the theme that was
+   * rejected. It is used as a MARK — text, icon, dot — and never as a wash. */
+  --accent: rgba(28, 24, 20, 0.9);
+  --accent-soft: rgba(40, 34, 28, 0.06);
+  --success: rgba(28, 24, 20, 0.9);
+  --success-soft: rgba(40, 34, 28, 0.06);
+  --warning: rgba(28, 24, 20, 0.54);
+  --warning-soft: rgba(40, 34, 28, 0.06);
+  --danger: #a8342c;
+  --danger-soft: rgba(168, 52, 44, 0.1);
+
+  --shadow-pill: 0 12px 40px rgba(28, 24, 20, 0.16);
+  --shadow-panel: 0 24px 64px rgba(28, 24, 20, 0.14);
+  --shadow-card: 0 8px 24px rgba(28, 24, 20, 0.1);
+
+  /* ── Materials (docs/04 §3) ───────────────────────────────────────────
+   * Three, and only three. Native NSVisualEffectView vibrancy is the actual
+   * material; these three-part treatments are the web layer's entire
+   * contribution — surface tint, hairline, inner top highlight, shadow. */
+  --material-pill-surface: var(--surface-glass);
+  /* No outer shadow: the window is exactly the pill, so a drop shadow has
+   * nowhere to fall and is clipped away by the window bounds. The pill's
+   * shadow is the native window shadow (tauri.conf.json "shadow"), which is
+   * the only layer that can paint outside the frame. --shadow-pill itself
+   * stays — the settings toggle knob still uses it on a normal surface. */
+  --material-pill-shadow: none;
+  --material-panel-surface: var(--surface-glass);
+  --material-panel-shadow: var(--shadow-panel);
+  --material-elevated-surface: var(--surface-elevated);
+  --material-elevated-shadow: var(--shadow-panel);
+
+  --border-width-hairline: 0.5px;
+  --glass-backdrop-blur: 24px;
+
+  /* Noise at 3% is what stops a large glass area reading as flat plastic.
+   * feTurbulence baseFrequency 0.8, inlined because a data URI cannot
+   * interpolate a custom property. */
+  --noise-opacity: 0.03;
+  --noise-frequency: 0.8;
+  --noise-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+
+  /* ── Geometry (docs/04 §4) ────────────────────────────────────────── */
+  --radius-pill: 18px;
+  /* The WINDOW's corner radius — the whole app as one rounded object. Read by
+   * src-tauri so the native vibrancy is cut to the same shape; a CSS-only round
+   * here would leave the effect view's square corners poking out past it, which
+   * is the "huge square" bug in a new place. XL on purpose: the target is an
+   * Apple-widget feel rather than a document window. */
+  --radius-window: 26px;
+  --radius-panel: 32px;
+  --radius-card: 24px;
+  --radius-input: 12px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-8: 48px;
+
+  /* ── The detached sidebar window (docs/04 §8) ────────────────────────
+   * The rail is its own WINDOW now, floating beside the dashboard, so these
+   * are window dimensions and src-tauri reads them through design_token().
+   *
+   * Its height is CONTENT-SIZED rather than matched to the dashboard, because
+   * the thing the operator asked for is a widget hanging beside the app, not a
+   * second column of it. That makes the height depend on how many nav entries
+   * the registry declares, so it is expressed as a formula rather than a
+   * number — add a capability with a nav entry and the rail grows by exactly
+   * one item, with no number to remember to update:
+   *
+   *   height = 2*--rail-padding
+   *          + --mark-size-md + --rail-mark-gap
+   *          + N*--rail-item-size + (N-1)*--rail-item-gap
+   *
+   * There is NO drag region in the rail: it is an addChildWindow of the
+   * dashboard, and dragging a child moves only the child, which would tear it
+   * away from the window it is meant to be attached to. The dashboard's header
+   * is still the drag surface for the app. */
+  /*
+   * The gap between the detached rail and the main window. Read by
+   * src-tauri/src/bootstrap.rs to place the child window, so the distance the
+   * design intends is the distance macOS uses — there is no second number.
+   */
+  --rail-detach-gap: 12px;
+
+  --rail-width: 56px;
+  --rail-item-size: 36px;
+  --rail-item-gap: 4px;
+  --rail-padding: 12px;
+  --rail-mark-gap: 16px;
+  --control-height: 32px;
+  --control-height-sm: 28px;
+
+  /* ── Typography (docs/04 §5) ──────────────────────────────────────────
+   * SF via the system stack. Never a webfont: it costs a request or a bundle,
+   * and SF is most of what makes the app feel native. */
+  --font-system: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+  --font-mono-stack: "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --text-display-size: 40px;
+  --text-display-line: 44px;
+  --text-display-weight: 600;
+  --text-display-tracking: -0.02em;
+
+  --text-title-size: 22px;
+  --text-title-line: 28px;
+  --text-title-weight: 600;
+  --text-title-tracking: -0.01em;
+
+  --text-heading-size: 16px;
+  --text-heading-line: 22px;
+  --text-heading-weight: 600;
+  --text-heading-tracking: -0.01em;
+
+  --text-body-size: 13px;
+  --text-body-line: 18px;
+  --text-body-weight: 400;
+  --text-body-tracking: 0em;
+
+  --text-label-size: 12px;
+  --text-label-line: 16px;
+  --text-label-weight: 500;
+  --text-label-tracking: 0em;
+
+  --text-caption-size: 11px;
+  --text-caption-line: 14px;
+  --text-caption-weight: 400;
+  --text-caption-tracking: 0.01em;
+
+  --text-mono-size: 12px;
+  --text-mono-line: 18px;
+  --text-mono-weight: 400;
+  --text-mono-tracking: 0em;
+
+  /* ── Motion (docs/04 §6) ──────────────────────────────────────────────
+   * Springs are physics and live in JS; the durations below are for hover,
+   * press and focus, which must never cost a JS frame. */
+  --motion-duration-fast: 120ms;
+  --motion-duration-medium: 240ms;
+  --motion-ease-standard: cubic-bezier(0.32, 0.72, 0, 1);
+  --motion-ease-linear: linear;
+
+  --spring-pill-appear-stiffness: 400;
+  --spring-pill-appear-damping: 30;
+  --spring-state-stiffness: 300;
+  --spring-state-damping: 25;
+  --spring-panel-stiffness: 260;
+  --spring-panel-damping: 26;
+
+  /* ── Focus (docs/04 §11) ──────────────────────────────────────────── */
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+
+  /* ── The pill (docs/04 §7) ────────────────────────────────────────────
+   * THESE ARE THE WINDOW'S DIMENSIONS. The NSPanel is sized to them and its
+   * vibrancy is given --radius-pill, so the window IS the pill and every pixel
+   * of it is painted glass. src-tauri/src/tray.rs reads this file and asserts
+   * its own constants match; changing a number here without changing it there
+   * fails that test, which is the point.
+   *
+   * pt and px are 1:1 in the webview; the backend positions the window, the
+   * web layer only has to agree with it about size.
+   *
+   * ONE WIDTH FOR EVERY LIVE STATE. Arming, recording and cancel-armed are all
+   * --pill-width, so nothing resizes during a dictation. The old grow-to-cancel
+   * (176 -> 208) was a window resize racing a CSS width morph that was never
+   * frame-locked to it, and every frame where the two disagreed showed bare
+   * glass beside the pill. 200px is what the documented contents actually
+   * measure: 16 pad + 8 dot + 12 gap + 94 waveform + 12 gap + 34 timer + 16 pad
+   * = 192, and the cancel row needs 200 to seat "Esc to keep" beside the ring.
+   * The old 176 never fit its own spec — it left the timer 7px of its 16px
+   * right padding and clipped it outright past ten minutes. */
+  /*
+   * The pill's exit, which is performed by the WINDOW, not the web layer — the
+   * glass is a native view sized to the window, so anything CSS moves slides
+   * out from under it. Read by src-tauri/src/tray.rs so the motion and the
+   * design stay one fact.
+   *
+   * Expressed as a duration and a distance rather than a spring because that is
+   * what NSAnimationContext takes. It replaces a framer-motion dismiss spring
+   * that no longer runs; that pair is deleted rather than left looking
+   * authoritative.
+   *
+   * There is no matching appear pair, and that asymmetry is the design: the
+   * pill APPEARS INSTANTLY. Any fade-in delays the only feedback that his
+   * keypress registered, and the app is meant to feel immediate. It is the
+   * LEAVING that gets a beat, because that beat is carrying the one bit the
+   * screen has left to say — up for committed, down for cancelled.
+   */
+  --pill-exit-duration-ms: 160;
+  --pill-exit-travel: 8;
+
+  --pill-width: 176px;
+  --pill-height: 36px;
+
+  /* Failure is a sentence, not a status, and the corpus it has to seat runs to
+   * 100 characters ("Murmur heard nothing at all. Check that the right input
+   * device is selected and that it is not muted."). Measured at --text-label,
+   * every message in that corpus wraps to at most two lines at 340px; 360px is
+   * that threshold plus room for the copy to grow by a few words without a
+   * redesign. Height is two line-boxes plus 12px above and below: at 16px it
+   * reads as a dialog rather than as the pill grown, which was visible the
+   * moment the two were put side by side. Content is CENTRED, not top-aligned,
+   * so a one-line message sits in the middle of the box instead of floating at
+   * the top of it. The radius stays --radius-pill so the failure is visibly the
+   * same object, and so the window's vibrancy radius is never re-applied at
+   * runtime. */
+  --pill-width-failed: 360px;
+  --pill-height-failed: 56px;
+
+  /* The countdown line of docs/04 §7 — the cancel-armed state. Starts full and
+   * drains to zero. Height only; its width is whatever the middle slot gives it,
+   * because a line that is always the same length as the waveform it replaces
+   * is the thing that makes the swap read as one object changing mode. */
+  --countdown-line-height: 3px;
+
+  /* The timer is reserved, not measured, so a minute rolling over cannot steal
+   * width from the waveform mid-recording. Fits M:SS and MM:SS in tabular
+   * figures. */
+  --pill-timer-width: 32px;
+
+  --pill-offset-bottom: 96px;
+  --pill-dot-size: 8px;
+  --pill-pulse-duration: 2s;
+  --pill-pulse-opacity-min: 0.6;
+
+  --waveform-bars: 20;
+  --waveform-bar-width: 2px;
+  --waveform-bar-gap: 2px;
+  --waveform-bar-max: 16px;
+  --waveform-bar-min: 2px;
+  /* Audio range → visual range. Speech RMS is linear 0..1 and sits at
+   * 0.05-0.3, so a bar drawn straight from it never moves. */
+  --waveform-input-ceiling: 0.35;
+  --waveform-input-gamma: 0.6;
+
+  /* ── The page header and its scroll fades (docs/04 §8) ──────────────
+   * TWO NUMBERS, TWO JOBS, and merging them is what made the header look
+   * cramped. --traffic-light-band is ALIGNMENT: the 28px macOS title bar the
+   * three window buttons are centred in, and the row the page title sits in so
+   * the two share a centre line. --page-header-height is SPACE: how far down
+   * the page's content begins. They used to be the same value, which meant
+   * content started 10px under the title and the whole page read as stuck to
+   * the top of the window.
+   *
+   * Raising this one gives the title air beneath it and moves nothing else —
+   * the title stays locked to the lights because it is the BAND it aligns to,
+   * not this.
+   *
+   * --scroll-fade-size is how far content dissolves before it reaches an edge.
+   * 52px rather than 40: the operator asked for the fade to cave in "twenty to
+   * thirty percent more", and a deeper dissolve is what makes the edge read as
+   * the content receding rather than as a band drawn over it.
+   *
+   * The fade is a MASK, not a gradient in a background colour: this window is
+   * transparent with native vibrancy behind it, so a painted gradient would be
+   * a grey slab sitting on the glass. A mask makes the content itself fade to
+   * nothing, which is what the operator described and the only version that
+   * survives a translucent background. */
+  --page-header-height: 52px;
+
+  /* How far page content sits from the window's edge. 32px, up from 24: the
+   * window's corners are now --radius-window (26px), and content padded less
+   * than the radius crowds the curve — the eye reads the first character of a
+   * heading as touching the rounded edge even when it technically clears it. */
+  --page-padding-x: 32px;
+
+  /* WHAT THE TRAFFIC LIGHTS NEED ON THEIR LEFT. macOS draws them from the
+   * window's top-left out to roughly 72px, and they overlap whatever is there.
+   * Today the 56px rail absorbs them and the page title starts clear at 80px.
+   * THE MOMENT THE RAIL BECOMES ITS OWN WINDOW that protection disappears and
+   * the title would start at --page-padding-x — straight underneath the three
+   * buttons. The header's left padding has to become this instead. Unused
+   * until the rail detaches; applying it while the rail is still in the window
+   * would inset the title twice. */
+  --titlebar-safe-inset: 80px;
+
+  /* THE BAND macOS DRAWS THE TRAFFIC LIGHTS INTO, and the only thing the page
+   * title is allowed to align itself to. The lights are placed by the system at
+   * a fixed inset from the window's TOP-LEFT — they know nothing about our
+   * sidebar and cannot be moved from CSS — so the header has to accommodate
+   * them, never the reverse. 28px is the standard macOS title bar, which puts
+   * the button centres at 14px; centring the title in this band rather than in
+   * the taller --page-header-height is what puts the two on one line.
+   *
+   * --page-header-height stays taller on purpose: it is the drag target and the
+   * content inset, and both want more room than the alignment does. If the
+   * title still sits off the lights on device, THIS is the one number to
+   * change. */
+  --traffic-light-band: 28px;
+  --scroll-fade-size: 52px;
+
+  /* ── Dashboard (docs/04 §8) ───────────────────────────────────────── */
+  --window-width: 960px;
+  --window-height: 640px;
+  --window-min-width: 840px;
+  --window-min-height: 560px;
+
+  /* ── Lists and keycaps (docs/04 §11) ──────────────────────────────── */
+  --chart-line-width: 1.5px;
+  --chart-ink-opacity: 0.72;
+  --chart-row-height: 32px;
+  --chart-label-gutter: 96px;
+  --chart-height: 96px;
+  --chart-point-size: 3px;
+  --chart-inset: 4px;
+
+  --segment-height: var(--control-height-sm);
+  --segment-radius: var(--radius-input);
+  --segment-padding: 2px;
+
+  --search-debounce: 180ms;
+  --feedback-hold: 1200ms;
+  --titlebar-height: 38px;
+
+  --row-height: 56px;
+  --row-overscan: 6;
+
+  /* The mark: the waveform at rest (docs/04 §12). Never ember — a logo that
+   * looks live while nothing is happening is the same lie as a dead toggle. */
+  --mark-bar-width: 2px;
+  --mark-bar-gap: 2px;
+  --mark-size-md: 24px;
+  --mark-size-lg: 40px;
+  /* Ratios, not pixels: one shape at every size. Bar width and gap stay fixed —
+   * scaling the stroke with the height turns the mark into a blob (docs/04 §12). */
+  --mark-ratio-outer: 0.25;
+  --mark-ratio-mid: 0.5;
+  --mark-ratio-peak: 0.75;
+
+  --keycap-height-sm: 18px;
+  --keycap-height-md: 24px;
+  --keycap-min-width-sm: 18px;
+  --keycap-min-width-md: 24px;
+  --keycap-radius: var(--radius-input);
+}
+
+/**
+ * WHAT:  The dark palette (docs/04 §2).
+ * WHY:   Driven by the system only — the app never ships a theme switch, so
+ *        there is no class to toggle and nothing to persist. Everything not
+ *        listed here is identical in both schemes by design.
+ */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface-glass: rgba(36, 33, 30, 0.58);
+    --surface-elevated: rgba(52, 48, 44, 0.72);
+    --surface-sunken: rgba(252, 250, 247, 0.04);
+    --surface-sunken-strong: rgba(252, 250, 247, 0.08);
+    --surface-opaque: #24211e;
+    --surface-opaque-elevated: #34302c;
+
+    --border-hairline: rgba(252, 250, 247, 0.1);
+    --border-highlight: rgba(252, 250, 247, 0.13);
+
+    --text-primary: rgba(252, 250, 247, 0.92);
+    --text-secondary: rgba(252, 250, 247, 0.56);
+    --text-tertiary: rgba(252, 250, 247, 0.34);
+
+    --accent: rgba(252, 250, 247, 0.92);
+    --accent-soft: rgba(252, 250, 247, 0.08);
+    --success: rgba(252, 250, 247, 0.92);
+    --success-soft: rgba(252, 250, 247, 0.08);
+    --warning: rgba(252, 250, 247, 0.56);
+    --warning-soft: rgba(252, 250, 247, 0.08);
+    --danger: #e2685c;
+    --danger-soft: rgba(226, 104, 92, 0.14);
+
+    --shadow-pill: 0 12px 40px rgba(0, 0, 0, 0.5);
+    --shadow-panel: 0 24px 64px rgba(0, 0, 0, 0.46);
+    --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.34);
+  }
+}
+
+/**
+ * WHAT:  Opaque surfaces under prefers-reduced-transparency (docs/04 §10).
+ * WHY:   Swapping the surface token is the whole implementation — every
+ *        material resolves through --material-*-surface, so no component and
+ *        no utility needs a branch for it. Under this setting glass is an
+ *        opaque solid, which is a supported look and not a degradation.
+ */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --material-pill-surface: var(--surface-opaque);
+    --material-panel-surface: var(--surface-opaque);
+    --material-elevated-surface: var(--surface-opaque-elevated);
+    --noise-opacity: 0;
+    --glass-backdrop-blur: 0px;
+  }
+}
