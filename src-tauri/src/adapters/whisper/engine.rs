@@ -220,9 +220,21 @@ impl TranscriptionEngine for WhisperEngine {
         }
 
         let mut params = WhisperContextParameters::default();
-        // Metal. The build enables it as a cargo feature; asking for the GPU
-        // here is what actually routes the encoder onto it.
-        params.use_gpu(true);
+        /*
+         * SOURCE OF TRUTH KEYWORDS: use_gpu, metal_apple_silicon_only,
+         *   metal_intel_empty_transcript, intel_mac_cpu_decode
+         * Metal on Apple Silicon only; Intel Macs decode on the CPU. The build
+         * enables Metal as a cargo feature, and asking for the GPU here is what
+         * routes the encoder onto it — but on an Intel Mac (Intel UHD / AMD
+         * Radeon) whisper.cpp's Metal path returns an EMPTY transcript for
+         * clear speech, with no error. Measured on an i9 MacBook Pro with a
+         * Radeon Pro 5500M: the same `say` sentence decoded to "" on Metal and
+         * to the exact sentence on the CPU. That silent empty result is what
+         * made dictation paste nothing there. Gated on the architecture rather
+         * than a setting because there is no Intel configuration where the
+         * Metal result is usable.
+         */
+        params.use_gpu(cfg!(target_arch = "aarch64"));
         // Flash attention is left off: it is mutually exclusive with DTW in
         // whisper-rs and interacts badly with a reduced audio_ctx, which is the
         // one optimisation this engine cannot give up.

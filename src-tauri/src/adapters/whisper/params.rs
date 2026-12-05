@@ -122,19 +122,80 @@ pub fn audio_ctx_for(sample_count: usize) -> c_int {
 }
 
 /**
- * WHAT:  Threads for one decode: available parallelism minus two, floor of one.
+ * SOURCE OF TRUTH KEYWORDS: decode_thread_count, threads_for_cores,
+ *   decode_cores, physical_cores, hw_physicalcpu, smt_oversubscription
+ * WHAT:  Threads for one decode: physical cores minus two, floor of one.
  * WHY:   docs/03 §2.2 asks for physical cores minus two, leaving headroom for
  *        the CoreAudio realtime thread and the UI. On Apple Silicon there is no
- *        SMT, so `available_parallelism` already reports physical cores — which
- *        is why this is correct here and would not be on an x86 host.
+ *        SMT, so `available_parallelism` already reports physical cores and is
+ *        used unchanged. On an Intel Mac it reports hyperthreads: an 8-core i9
+ *        got 14 threads, oversubscribing every core and slowing a decode that
+ *        was already slower than speech. There the count comes from
+ *        `hw.physicalcpu` instead.
  * WHERE: Read once when the engine is constructed.
  */
 pub fn decode_thread_count() -> c_int {
-    let logical = std::thread::available_parallelism()
+    threads_for_cores(decode_cores())
+}
+
+/// Cores minus the two kept for audio and UI, never fewer than one thread.
+fn threads_for_cores(cores: usize) -> c_int {
+    c_int::try_from(cores.saturating_sub(2).max(1)).unwrap_or(1)
+}
+
+fn logical_cores() -> usize {
+    std::thread::available_parallelism()
         .map(std::num::NonZeroUsize::get)
-        .unwrap_or(4);
-    let usable = logical.saturating_sub(2).max(1);
-    c_int::try_from(usable).unwrap_or(1)
+        .unwrap_or(4)
+}
+
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+fn decode_cores() -> usize {
+    physical_cores().unwrap_or_else(logical_cores)
+}
+
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+fn decode_cores() -> usize {
+    logical_cores()
+}
+
+/**
+ * WHAT:  Physical core count from `sysctlbyname("hw.physicalcpu")`, or None.
+ * WHY:   std only exposes logical CPUs, and pulling in a crate for one integer
+ *        is more dependency than this call. None on any failure, so the caller
+ *        falls back to the logical count rather than guessing.
+ * WHERE: decode_cores, on Intel Macs only.
+ */
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+fn physical_cores() -> Option<usize> {
+    let mut value: c_int = 0;
+    let mut len = std::mem::size_of::<c_int>();
+    // SAFETY: the name is a NUL-terminated literal, `value` is a live c_int
+    // whose size is passed in `len`, and no new value is being written.
+    let status = unsafe {
+        sysctlbyname(
+            c"hw.physicalcpu".as_ptr(),
+            (&mut value as *mut c_int).cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if status != 0 || len != std::mem::size_of::<c_int>() {
+        return None;
+    }
+    usize::try_from(value).ok().filter(|cores| *cores > 0)
+}
+
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+unsafe extern "C" {
+    fn sysctlbyname(
+        name: *const std::ffi::c_char,
+        oldp: *mut std::ffi::c_void,
+        oldlenp: *mut usize,
+        newp: *mut std::ffi::c_void,
+        newlen: usize,
+    ) -> c_int;
 }
 
 /**
@@ -281,5 +342,22 @@ mod tests {
     #[test]
     fn thread_count_never_reaches_zero() {
         assert!(decode_thread_count() >= 1);
+    }
+
+    #[test]
+    fn two_cores_are_left_for_audio_and_ui() {
+        assert_eq!(threads_for_cores(8), 6);
+        assert_eq!(threads_for_cores(10), 8);
+        assert_eq!(threads_for_cores(2), 1);
+        assert_eq!(threads_for_cores(0), 1);
+    }
+
+    /// The Intel regression: hyperthreads must not be counted as cores.
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    #[test]
+    fn intel_macs_count_physical_cores_not_hyperthreads() {
+        let physical = physical_cores().expect("hw.physicalcpu is always present on macOS");
+        assert!(physical <= logical_cores());
+        assert_eq!(decode_thread_count(), threads_for_cores(physical));
     }
 }

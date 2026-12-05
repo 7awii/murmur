@@ -34,9 +34,7 @@ use crate::ports::engine::TranscribeRequest;
 use crate::ports::permissions::{OsPermission, PermissionState};
 use crate::services;
 use crate::telemetry::{now_ms, LatencyRecorder};
-use crate::types::{
-    ChunkKind, LanguageCode, LanguageHint, LatencyStage, SessionId, SessionState,
-};
+use crate::types::{LanguageCode, LanguageHint, LatencyStage, SessionId, SessionState};
 
 use super::delivery::{FinishedRecording, PendingDelivery};
 use super::machine::{Effect, SessionEvent, SessionMachine};
@@ -125,6 +123,25 @@ pub struct SessionActor {
      */
     pending: std::collections::HashMap<SessionId, PendingDelivery>,
 
+    /**
+     * SOURCE OF TRUTH KEYWORDS: decodes_in_flight, outstanding_decodes,
+     *   interior_decode_dropped
+     * WHAT:  How many decodes each recording has queued and not yet had back,
+     *        interior chunks and tail alike, keyed by session id.
+     * WHY:   A recording is finished when its LAST decode returns, not when its
+     *        tail does. The first version finished on the tail alone, and on a
+     *        stop with no tail (the user paused before releasing the key) it
+     *        finished at once — while an interior chunk could still be
+     *        decoding. That chunk then came back to no pending entry and was
+     *        dropped: an empty paste. On Apple Silicon the window was ~100ms
+     *        and nobody hit it; on an Intel Mac, where one chunk takes longer
+     *        than it took to say, it emptied most recordings.
+     * WHERE: Incremented on every successful submit in handle_capture and
+     *        hand_off_to_delivery; decremented in handle_decode; cleared in
+     *        finish and destroy.
+     */
+    in_flight: std::collections::HashMap<SessionId, usize>,
+
     /// Finished recordings, in the order they finished. One consumer, so the
     /// pastes land in the order the words were spoken. See session/delivery.rs.
     deliveries: mpsc::Sender<FinishedRecording>,
@@ -164,6 +181,7 @@ impl SessionActor {
         Self {
             delivery_rx: Some(delivery_rx),
             pending: std::collections::HashMap::new(),
+            in_flight: std::collections::HashMap::new(),
             deliveries,
             machine: SessionMachine::new(settings.cancel_countdown_ms),
             chunker: Chunker::new(),
@@ -465,6 +483,7 @@ impl SessionActor {
     /// Escape means gone: the row, the audio and every decoded segment go in
     /// the same step. No tombstone, no purge job to trust.
     fn destroy(&mut self, session_id: SessionId) {
+        self.in_flight.remove(&session_id);
         self.chunker.clear();
         self.assembler.clear();
         self.started_at = None;
@@ -482,7 +501,9 @@ impl SessionActor {
                 if let Some(chunk) = self.chunker.push(&samples) {
                     let request = self.transcribe_request();
                     if let Some(session_id) = self.machine.session_id().cloned() {
-                        self.worker.submit(chunk, request, session_id);
+                        if self.worker.submit(chunk, request, session_id.clone()) {
+                            *self.in_flight.entry(session_id).or_default() += 1;
+                        }
                     }
                 }
             }
@@ -514,6 +535,12 @@ impl SessionActor {
 
         if let Some(error) = &decode.error {
             tracing::warn!(error, "a chunk failed to decode");
+        }
+
+        // Counted back BEFORE routing, so a decode for a recording that has
+        // already gone (cancelled, or delivered by the timeout) still clears.
+        if let Some(count) = self.in_flight.get_mut(&decode.session_id) {
+            *count = count.saturating_sub(1);
         }
 
         // Pin the language from the first chunk that identified one — see the
@@ -561,11 +588,20 @@ impl SessionActor {
             }
         }
 
-        if matches!(decode.kind, ChunkKind::Tail) {
+        // The LAST outstanding decode finishes a stopped recording, whichever
+        // kind it is. See `in_flight` for why the tail alone is not enough.
+        if self.pending.contains_key(&decode.session_id)
+            && self.outstanding(&decode.session_id) == 0
+        {
             if let Some(pending) = self.pending.remove(&decode.session_id) {
                 self.finish(pending).await;
             }
         }
+    }
+
+    /// Decodes this recording has queued and not yet had back.
+    fn outstanding(&self, session_id: &SessionId) -> usize {
+        self.in_flight.get(session_id).copied().unwrap_or(0)
     }
 
     /**
@@ -621,18 +657,21 @@ impl SessionActor {
         // missing, which is worse because they still look like measurements.
         self.latency = Arc::new(LatencyRecorder::new());
 
-        let Some(tail) = tail else {
-            // Nothing left to decode: either silence, or everything already
-            // went out as interior chunks. It is finished as it stands.
-            self.finish(pending).await;
-            return;
-        };
-
         let deadline = Duration::from_millis(pending.settings.finalize_timeout_ms);
         self.pending.insert(session_id.clone(), pending);
 
-        if !self.worker.submit_tail(tail, request, deadline, session_id.clone()) {
-            tracing::warn!("the tail could not be queued; delivering what we have");
+        // No tail means nothing left to decode: either silence, or everything
+        // already went out as interior chunks. Not finished yet unless those
+        // chunks are back — see `in_flight`.
+        if let Some(tail) = tail {
+            if self.worker.submit_tail(tail, request, deadline, session_id.clone()) {
+                *self.in_flight.entry(session_id.clone()).or_default() += 1;
+            } else {
+                tracing::warn!("the tail could not be queued; delivering what we have");
+            }
+        }
+
+        if self.outstanding(&session_id) == 0 {
             if let Some(pending) = self.pending.remove(&session_id) {
                 self.finish(pending).await;
             }
@@ -640,11 +679,12 @@ impl SessionActor {
         }
 
         /*
-         * The tail may never come back — a decode can hang, and this queue
-         * entry would sit there holding the user's words forever with nothing
-         * to prompt it. The timer is the only thing that guarantees every
-         * recording reaches a terminal state, so it is armed unconditionally
-         * and fires into the actor's own inbox, which by then is free.
+         * A decode may never come back — one can hang, and this queue entry
+         * would sit there holding the user's words forever with nothing to
+         * prompt it. The timer is the only thing that guarantees every
+         * recording reaches a terminal state, so it is armed whenever anything
+         * is still outstanding and fires into the actor's own inbox, which by
+         * then is free.
          */
         let session = self.ctx.session.clone();
         tokio::spawn(async move {
@@ -655,6 +695,8 @@ impl SessionActor {
 
     /// Queues a finished recording for its turn to be pasted.
     async fn finish(&mut self, pending: PendingDelivery) {
+        // Anything still decoding for it now arrives to nothing and is dropped.
+        self.in_flight.remove(&pending.session_id);
         if self.deliveries.send(FinishedRecording { pending }).await.is_err() {
             tracing::error!("the delivery worker is gone; a transcript was lost");
         }
