@@ -291,6 +291,11 @@ export type EngineCapabilities = {
 	features: EngineFeature[],
 	/**  Measured on this machine, not taken from a datasheet. */
 	realtime_factor: number | null,
+	/**
+	 *  This machine transcribes too slowly for the default model to feel
+	 *  instant. Derived by `is_slow_hardware`; drives the model recommendation.
+	 */
+	slow_hardware: boolean,
 	requires_download: boolean,
 	runs_offline: boolean,
 };
@@ -554,7 +559,13 @@ export type ModelDescriptor = {
 	size_bytes: number,
 	/**  Rough resident memory once loaded, so an 8GB machine can be warned. */
 	approx_ram_mb: number,
+	/**
+	 *  The model installed unless the user chooses otherwise, on THIS machine's
+	 *  architecture. See adapters/http_models/catalog.rs DEFAULT_MODEL_ID.
+	 */
 	is_default: boolean,
+	/**  Light enough to stay responsive where `is_slow_hardware` is true. */
+	suits_slow_hardware: boolean,
 };
 
 export type ModelDownloadProgress = {
@@ -572,6 +583,8 @@ export type ModelReport = {
 	state: ModelState,
 	/**  Absolute path, present only once the file is hash-verified. */
 	path: string | null,
+	/**  The model to suggest on THIS machine. See ModelDescriptor::is_recommended. */
+	recommended: boolean,
 };
 
 export type ModelState = { kind: "NOT_DOWNLOADED" } | { kind: "DOWNLOADING"; received_bytes: number; total_bytes: number } | { kind: "VERIFYING" } | 

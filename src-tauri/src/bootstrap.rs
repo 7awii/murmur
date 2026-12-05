@@ -212,7 +212,8 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
     // is only meaningful while no session can yet exist.
     recover_orphans(&db);
 
-    let ports = build_ports(app, &paths)?;
+    let model_id = active_model_id(&db, &paths);
+    let ports = build_ports(app, &paths, &model_id)?;
     let settings = SessionSettings::load(&db);
 
     // The channel is created before AppState so the handle can go into it, and
@@ -264,7 +265,7 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
         app,
         Arc::clone(&ports.engine),
         Arc::clone(&ports.models),
-        default_model_id(),
+        model_id,
     );
     show_first_window(app, &db)?;
     show_dashboard_on_launch(app);
@@ -281,13 +282,16 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
  *        would show nothing at all until it finished.
  * WHERE: Called once by setup.
  */
-fn build_ports(app: &AppHandle, paths: &AppPaths) -> AppResult<Ports> {
+fn build_ports(
+    app: &AppHandle,
+    paths: &AppPaths,
+    model_id: &crate::types::ModelId,
+) -> AppResult<Ports> {
     let events: Arc<dyn crate::ports::EventSink> =
         Arc::new(adapters::TauriEventSink::new(app.clone()));
 
     let models = adapters::build_model_store(paths.clone(), Arc::clone(&events))?;
 
-    let model_id = default_model_id();
     let engine = adapters::build_engine(
         &adapters::default_engine_id(),
         paths.model_file(model_id.as_str()),
@@ -304,14 +308,67 @@ fn build_ports(app: &AppHandle, paths: &AppPaths) -> AppResult<Ports> {
     })
 }
 
-fn default_model_id() -> crate::types::ModelId {
-    let id = registry::setting_def(keys::TRANSCRIPTION_MODEL)
+fn default_model_id() -> String {
+    registry::setting_def(keys::TRANSCRIPTION_MODEL)
         .and_then(|def| match &def.default {
             SettingValue::Choice(value) => Some(value.clone()),
             _ => None,
         })
-        .unwrap_or_else(|| "large-v3-turbo-q5_0".to_string());
-    crate::types::ModelId(id)
+        .unwrap_or_else(|| adapters::http_models::DEFAULT_MODEL_ID.to_string())
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: active_model_id, pick_model, model_choice_wired,
+ *   explicit_model_choice, installed_model_fallback
+ * WHAT:  The model the engine loads this launch: the user's choice, else this
+ *        architecture's default, preferring whatever is already on disk.
+ * WHY:   The engine used to load the registry default unconditionally, so the
+ *        Model setting changed nothing. Now an explicit choice wins. With no
+ *        choice, a model already installed beats a default that is not: when
+ *        the default moved to the small model on Intel, an existing install
+ *        with only the large model on disk would otherwise have lost dictation
+ *        until it downloaded a model it never asked for. A choice whose file is
+ *        missing falls back to an installed one rather than leaving the engine
+ *        with nothing to load — logged, because it is a substitution.
+ * WHERE: setup, once, before build_ports. Takes effect per launch.
+ */
+fn active_model_id(db: &Database, paths: &AppPaths) -> crate::types::ModelId {
+    let stored = match services::settings::get_setting(db, keys::TRANSCRIPTION_MODEL) {
+        Ok(Some(SettingValue::Choice(id))) => Some(id),
+        _ => None,
+    };
+    let catalog: Vec<&str> = adapters::http_models::MODEL_CATALOG
+        .iter()
+        .map(|entry| entry.id)
+        .collect();
+    let picked = pick_model(stored.as_deref(), &default_model_id(), &catalog, |id| {
+        paths.model_file(id).is_file()
+    });
+    if stored.as_deref().is_some_and(|choice| choice != picked) {
+        tracing::warn!(chosen = ?stored, using = %picked, "the chosen model is not on disk; using an installed one");
+    }
+    tracing::info!(model = %picked, "transcription model for this launch");
+    crate::types::ModelId(picked)
+}
+
+/// The decision behind `active_model_id`, free of the database and the disk.
+fn pick_model(
+    stored: Option<&str>,
+    default: &str,
+    catalog: &[&str],
+    installed: impl Fn(&str) -> bool,
+) -> String {
+    let preferred = stored.unwrap_or(default);
+    if installed(preferred) {
+        return preferred.to_string();
+    }
+    if installed(default) {
+        return default.to_string();
+    }
+    catalog
+        .iter()
+        .find(|id| installed(id))
+        .map_or_else(|| preferred.to_string(), |id| (*id).to_string())
 }
 
 /**
@@ -1584,6 +1641,37 @@ pub fn place_rail(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CATALOG: &[&str] = &["large", "small"];
+
+    /// Which model the engine loads, for every combination that matters.
+    #[test]
+    fn the_model_choice_respects_the_user_and_what_is_on_disk() {
+        // An explicit choice that is installed always wins.
+        assert_eq!(
+            pick_model(Some("large"), "small", CATALOG, |_| true),
+            "large"
+        );
+        // No choice: the default, when it is there.
+        assert_eq!(pick_model(None, "small", CATALOG, |_| true), "small");
+        // No choice, default missing, the old default installed: keep working
+        // on what is on disk rather than strand an existing install.
+        assert_eq!(
+            pick_model(None, "small", CATALOG, |id| id == "large"),
+            "large"
+        );
+        // A choice whose file is gone falls back to an installed model.
+        assert_eq!(
+            pick_model(Some("small"), "large", CATALOG, |id| id == "large"),
+            "large"
+        );
+        // Nothing installed: the preferred model, for onboarding to fetch.
+        assert_eq!(pick_model(None, "small", CATALOG, |_| false), "small");
+        assert_eq!(
+            pick_model(Some("large"), "small", CATALOG, |_| false),
+            "large"
+        );
+    }
 
     /**
      * SOURCE OF TRUTH KEYWORDS: the_warm_up_never_downloads

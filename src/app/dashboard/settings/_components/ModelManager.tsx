@@ -16,6 +16,10 @@
  *        we were told about a lie. OPTIMIZING is given its own
  *        wording and its own expectation: it takes 15-60s once per machine, and
  *        a user who is not told that assumes the app has frozen on first run.
+ *        On a Mac the engine measured as slow (`slow_hardware`), one line above
+ *        the list says so and names the model to use; the row the backend marks
+ *        `recommended` carries the same words. Both are suggestions — nothing
+ *        here changes the Model setting.
  * WHERE: The transcription section of Settings. Also the shape onboarding's
  *        model step mirrors.
  */
@@ -46,6 +50,7 @@ const STATE_LABEL: Readonly<Record<ModelState["kind"], string>> = {
 
 export function ModelManager() {
   const models = useCommand(commands.listModels, []);
+  const capabilities = useCommand(commands.getEngineCapabilities, []);
   const [progress, setProgress] = useState<Readonly<Record<string, DownloadProgress>>>({});
   const [liveStates, setLiveStates] = useState<Readonly<Record<string, ModelState>>>({});
 
@@ -84,8 +89,14 @@ export function ModelManager() {
   if (models.error) return <ErrorSurface error={models.error} onRetry={models.reload} size="compact" />;
   if (!models.data) return <Skeleton rows={2} />;
 
+  const recommended = models.data.find((report) => report.recommended);
+
   return (
-    <ul className="flex flex-col">
+    <div className="flex flex-col gap-2">
+      {capabilities.data?.slow_hardware && recommended ? (
+        <SlowMacNotice realtimeFactor={capabilities.data.realtime_factor} modelName={recommended.descriptor.display_name} />
+      ) : null}
+      <ul className="flex flex-col">
       {models.data.map((report) => {
         // The event is the freshest thing we know about this model.
         const model: ModelReport = { ...report, state: liveStates[report.descriptor.id] ?? report.state };
@@ -96,7 +107,19 @@ export function ModelManager() {
           </li>
         );
       })}
-    </ul>
+      </ul>
+    </div>
+  );
+}
+
+/** The measured speed, and the model that keeps up with it on this Mac. */
+function SlowMacNotice({ realtimeFactor, modelName }: { realtimeFactor: number | null; modelName: string }) {
+  const speed = realtimeFactor !== null && realtimeFactor > 0 ? ` (measured at ${realtimeFactor.toFixed(1)}× real time)` : "";
+  return (
+    <p className="hairline rounded-card bg-warning-soft px-3 py-2 text-caption text-text-secondary">
+      This Mac transcribes slowly{speed}. {modelName} is recommended here — download it, choose it as the Model above,
+      and restart Murmur.
+    </p>
   );
 }
 
@@ -109,7 +132,10 @@ function ModelSummary({ model, progress }: { model: ModelReport; progress: Downl
 
   return (
     <div className="min-w-0 flex-1">
-      <p className="text-body text-text-primary">{descriptor.display_name}</p>
+      <p className="text-body text-text-primary">
+        {descriptor.display_name}
+        {model.recommended ? <span className="ml-2 text-caption text-accent">Recommended for this Mac</span> : null}
+      </p>
       <p className="text-caption text-text-secondary">{descriptor.description}</p>
 
       {downloading ? (

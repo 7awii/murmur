@@ -14,7 +14,10 @@ pub mod catalog;
 pub mod download;
 pub mod store;
 
-pub use catalog::{descriptor_for, CatalogEntry, DEFAULT_MODEL_ID, FALLBACK_MODEL_ID, MODEL_CATALOG};
+pub use catalog::{
+    descriptor_for, CatalogEntry, DEFAULT_MODEL_ID, FALLBACK_MODEL_ID, LARGE_MODEL_ID,
+    MODEL_CATALOG, SMALL_MODEL_ID,
+};
 pub use download::{download_resumable, hash_file};
 pub use store::HttpModelStore;
 
@@ -104,10 +107,13 @@ mod tests {
             return;
         };
         let paths = AppPaths::resolve().expect("resolved once already");
-        let id = ModelId(DEFAULT_MODEL_ID.to_string());
+        // The large model by name, not the per-architecture default: on an
+        // Intel Mac the default is the small one, and a leftover partial of it
+        // would turn this test into a 190MB download.
+        let id = ModelId(LARGE_MODEL_ID.to_string());
 
-        let installed = paths.model_file(DEFAULT_MODEL_ID);
-        let partial = paths.model_download_file(DEFAULT_MODEL_ID);
+        let installed = paths.model_file(LARGE_MODEL_ID);
+        let partial = paths.model_download_file(LARGE_MODEL_ID);
         if !installed.is_file() && !partial.is_file() {
             eprintln!("skipped: the default model has not been fetched on this machine");
             return;

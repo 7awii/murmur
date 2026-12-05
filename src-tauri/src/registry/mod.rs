@@ -301,10 +301,10 @@ fn build_capabilities() -> Vec<Capability> {
                 dynamic_choice(
                     keys::TRANSCRIPTION_MODEL,
                     "Model",
-                    "Larger models are more accurate; smaller ones use less memory.",
+                    "Larger models are more accurate; smaller ones use less memory and keep up on Intel Macs. Takes effect the next time Murmur starts.",
                     SettingSection::Transcription,
                     ChoiceSource::Models,
-                    "large-v3-turbo-q5_0",
+                    crate::adapters::http_models::DEFAULT_MODEL_ID,
                 ),
                 SettingDef {
                     key: text(keys::LANGUAGE),

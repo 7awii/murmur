@@ -299,6 +299,7 @@ mod tests {
                 languages: LanguageSupport::All,
                 features: vec![],
                 realtime_factor: 1.0,
+                slow_hardware: false,
                 requires_download: false,
                 runs_offline: true,
             }
@@ -438,6 +439,7 @@ mod tests {
                     languages: LanguageSupport::All,
                     features: vec![],
                     realtime_factor: 1.0,
+                    slow_hardware: false,
                     requires_download: false,
                     runs_offline: true,
                 }

@@ -23,8 +23,8 @@ pub use audio::{AudioChunk, AudioLevel, CaptureMode, ChunkKind, DeviceInfo, TARG
 pub use dictionary::{DictionaryEntry, DictionaryId, MatchKind};
 pub use language::{language_label, language_options, LanguageOption, AUTO_LANGUAGE};
 pub use engine::{
-    DownloadProgress, EngineCapabilities, EngineFeature, EngineId, LanguageSupport,
-    ModelDescriptor, ModelId, ModelState,
+    is_slow_hardware, DownloadProgress, EngineCapabilities, EngineFeature, EngineId,
+    LanguageSupport, ModelDescriptor, ModelId, ModelState, COMFORTABLE_REALTIME_FACTOR,
 };
 pub use metrics::{
     ActivityDay, LanguageCount, LatencyStage, LatencySummary, MetricSample, StatsSummary,

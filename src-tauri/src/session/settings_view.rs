@@ -109,7 +109,7 @@ impl SessionSettings {
 
         Self {
             model_id: read_choice(stored, keys::TRANSCRIPTION_MODEL)
-                .unwrap_or_else(|| "large-v3-turbo-q5_0".to_string()),
+                .unwrap_or_else(|| crate::adapters::http_models::DEFAULT_MODEL_ID.to_string()),
             language,
             input_device,
             capture_mode,
@@ -138,6 +138,42 @@ impl SessionSettings {
 }
 
 type Stored = std::collections::HashMap<String, SettingValue>;
+
+/// Real speech decodes slower than the probe predicts: the probe is a tone that
+/// emits few tokens, and the first decode after launch is colder still. On an
+/// i9 MacBook Pro (probe 0.75x) the first 3s tail took 15.9s, 3.9x the
+/// prediction, so the prediction is multiplied by five.
+const DECODE_HEADROOM: f64 = 5.0;
+/// Fixed slack for queueing, assembly and the hop back to the actor.
+const FIXED_HEADROOM_MS: f64 = 2_000.0;
+/// However slow the machine, a recording finishes within two minutes.
+const MAX_ADAPTIVE_FINALIZE_MS: u64 = 120_000;
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: adaptive_finalize_ms, finalize_deadline,
+ *   finalize_timeout_scaling, realtime_factor_deadline, slow_mac_timeout
+ * WHAT:  The finalize deadline for one recording: the user's
+ *        `transcription.finalize_timeout_ms`, stretched to what this machine
+ *        needs to decode the audio still outstanding.
+ * WHY:   The setting's 8s default assumes Apple Silicon, where the tail decodes
+ *        in ~100ms. On an Intel Mac a decode runs slower than the speech it
+ *        decodes, so a fixed 8s cut off every dictation longer than a few words
+ *        and delivered nothing. Derived from the realtime factor measured at
+ *        engine prepare rather than a per-machine table, so it follows the
+ *        hardware it is actually on. Never shorter than the user's setting, so
+ *        an explicit longer timeout is honoured; never longer than the cap, so
+ *        a hung decode still ends. An unmeasured factor (0.0) derives nothing.
+ * WHERE: The session actor's hand_off_to_delivery, with this recording's
+ *        `settings.finalize_timeout_ms`.
+ */
+pub fn adaptive_finalize_ms(setting_ms: u64, realtime_factor: f32, audio_to_decode_ms: u64) -> u64 {
+    if !realtime_factor.is_finite() || realtime_factor <= 0.0 {
+        return setting_ms;
+    }
+    let decode_ms = audio_to_decode_ms as f64 / f64::from(realtime_factor);
+    let derived = (decode_ms * DECODE_HEADROOM + FIXED_HEADROOM_MS).ceil() as u64;
+    setting_ms.max(derived.min(MAX_ADAPTIVE_FINALIZE_MS))
+}
 
 /**
  * WHAT:  A stored value if present and the right shape, otherwise the
@@ -187,6 +223,34 @@ mod tests {
 
     fn empty() -> Stored {
         Stored::new()
+    }
+
+    #[test]
+    fn a_fast_machine_keeps_the_users_finalize_timeout() {
+        // Apple Silicon: 35x realtime, a 5s tail derives ~2.7s — the 8s stands.
+        assert_eq!(adaptive_finalize_ms(8_000, 35.0, 5_000), 8_000);
+    }
+
+    #[test]
+    fn a_slow_machine_gets_the_time_its_decode_needs() {
+        // Intel: 0.5x realtime, 5s of audio predicts 10s; x5 and +2s.
+        assert_eq!(adaptive_finalize_ms(8_000, 0.5, 5_000), 52_000);
+    }
+
+    #[test]
+    fn the_adaptive_timeout_is_capped_and_never_below_the_setting() {
+        assert_eq!(
+            adaptive_finalize_ms(8_000, 0.05, 60_000),
+            MAX_ADAPTIVE_FINALIZE_MS
+        );
+        // An explicit longer setting is honoured even on fast hardware.
+        assert_eq!(adaptive_finalize_ms(30_000, 35.0, 5_000), 30_000);
+    }
+
+    #[test]
+    fn an_unmeasured_engine_falls_back_to_the_setting() {
+        assert_eq!(adaptive_finalize_ms(8_000, 0.0, 5_000), 8_000);
+        assert_eq!(adaptive_finalize_ms(8_000, f32::NAN, 5_000), 8_000);
     }
 
     #[test]

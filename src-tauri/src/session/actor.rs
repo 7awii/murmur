@@ -27,6 +27,7 @@ use tokio::sync::mpsc;
 use crate::error::{AppError, ErrorCode};
 use crate::ipc::context::{AppState, SessionContext};
 use crate::pipeline::assembler::Assembler;
+use crate::pipeline::chunker::MAX_CHUNK_MS;
 use crate::pipeline::worker::{AsrWorker, DecodeResult};
 use crate::pipeline::Chunker;
 use crate::ports::audio::{CaptureConfig, CaptureEvent, CaptureSession};
@@ -38,7 +39,7 @@ use crate::types::{LanguageCode, LanguageHint, LatencyStage, SessionId, SessionS
 
 use super::delivery::{FinishedRecording, PendingDelivery};
 use super::machine::{Effect, SessionEvent, SessionMachine};
-use super::settings_view::SessionSettings;
+use super::settings_view::{adaptive_finalize_ms, SessionSettings};
 
 /// Bounded, so a wedged actor is a visible failure rather than growing memory.
 pub const EVENT_QUEUE_DEPTH: usize = 64;
@@ -657,7 +658,16 @@ impl SessionActor {
         // missing, which is worse because they still look like measurements.
         self.latency = Arc::new(LatencyRecorder::new());
 
-        let deadline = Duration::from_millis(pending.settings.finalize_timeout_ms);
+        // Everything still to decode: the tail, plus any interior chunk not yet
+        // back (sized at the chunker's maximum, since its length is not kept).
+        let audio_to_decode_ms = tail.as_ref().map_or(0, |t| t.duration_ms())
+            + self.outstanding(&session_id) as u64 * MAX_CHUNK_MS;
+        let realtime_factor = self.ctx.ports.engine.capabilities().realtime_factor;
+        let deadline = Duration::from_millis(adaptive_finalize_ms(
+            pending.settings.finalize_timeout_ms,
+            realtime_factor,
+            audio_to_decode_ms,
+        ));
         self.pending.insert(session_id.clone(), pending);
 
         // No tail means nothing left to decode: either silence, or everything

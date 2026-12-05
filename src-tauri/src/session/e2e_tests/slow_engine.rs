@@ -54,6 +54,7 @@ impl TranscriptionEngine for SlowEngine {
             languages: LanguageSupport::All,
             features: vec![],
             realtime_factor: 0.5,
+            slow_hardware: true,
             requires_download: false,
             runs_offline: true,
         }
