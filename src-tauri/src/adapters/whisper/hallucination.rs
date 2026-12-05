@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: is_hallucination, normalise_for_match,
- *   is_repetition_loop, is_digital_silence, SILENCE_PEAK_FLOOR, LIKELY_SILENCE_NO_SPEECH_PROB,
+ *   is_repetition_loop, collapse_phrase_loops, is_digital_silence, SILENCE_PEAK_FLOOR, LIKELY_SILENCE_NO_SPEECH_PROB,
  *   LIKELY_SILENCE_RMS_DBFS, rms_dbfs
  * WHAT:  The two guards that stand between a silent buffer and the words
  *        "Thanks for watching!" appearing in the user's document.
@@ -125,6 +125,67 @@ pub fn is_repetition_loop(previous: Option<&str>, text: &str) -> bool {
     let normalised = normalise_for_match(text);
     normalised.split_whitespace().count() >= MIN_LOOP_WORDS
         && normalised == normalise_for_match(previous)
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: collapse_phrase_loops, MAX_LOOP_PHRASE_WORDS,
+ *   within_segment_loop, repeated_phrase
+ * WHAT:  Collapses a phrase repeated back to back inside one segment to a
+ *        single occurrence; None when there was nothing to collapse.
+ * WHY:   The decoder can loop INSIDE a segment as well as across them. On an
+ *        Intel Mac's CPU a dictation came back as "Hello! Hello! Hello! ..."
+ *        for 384 characters, and an Arabic one as "أنا أحاول أن أحاول أن أحاول
+ *        أن ..." — is_repetition_loop only compares whole segments, so both
+ *        were pasted. Thresholds keep real speech: a phrase must repeat four
+ *        times in a row, a single word six, so "no, no, no" survives.
+ *        Not a duplicate of rules/text.rs::dedupe_stutters: that runs for every
+ *        engine and removes ONE adjacent repeat of up to three words (a stutter,
+ *        or a chunk seam), so on a loop it only halves it — forty "Hello!"
+ *        became twenty. This is the whisper-specific guard for the loop itself.
+ * WHERE: adapters/whisper/engine.rs, on every segment's text.
+ */
+const MAX_LOOP_PHRASE_WORDS: usize = 8;
+const MIN_PHRASE_REPEATS: usize = 4;
+const MIN_WORD_REPEATS: usize = 6;
+
+pub fn collapse_phrase_loops(text: &str) -> Option<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let keys: Vec<String> = words.iter().map(|word| normalise_for_match(word)).collect();
+    let mut kept: Vec<&str> = Vec::with_capacity(words.len());
+    let mut changed = false;
+    let mut i = 0;
+
+    while i < words.len() {
+        let mut collapsed = false;
+        for n in 1..=MAX_LOOP_PHRASE_WORDS {
+            let phrase = match keys.get(i..i + n) {
+                Some(phrase) if phrase.iter().any(|key| !key.is_empty()) => phrase,
+                _ => break,
+            };
+            let mut repeats = 1;
+            while keys.get(i + repeats * n..i + (repeats + 1) * n) == Some(phrase) {
+                repeats += 1;
+            }
+            let needed = if n == 1 {
+                MIN_WORD_REPEATS
+            } else {
+                MIN_PHRASE_REPEATS
+            };
+            if repeats >= needed {
+                kept.extend_from_slice(&words[i..i + n]);
+                i += repeats * n;
+                changed = true;
+                collapsed = true;
+                break;
+            }
+        }
+        if !collapsed {
+            kept.push(words[i]);
+            i += 1;
+        }
+    }
+
+    changed.then(|| kept.join(" "))
 }
 
 /**
@@ -338,5 +399,27 @@ mod level_tests {
             Some("First sentence here."),
             "Second sentence here."
         ));
+    }
+
+    #[test]
+    fn a_phrase_looping_inside_one_segment_is_collapsed() {
+        let looped = format!("Hello!{}", " Hello!".repeat(40));
+        assert_eq!(collapse_phrase_loops(&looped).as_deref(), Some("Hello!"));
+
+        let arabic = format!("أنا{} الآن", " أحاول أن".repeat(9));
+        assert_eq!(
+            collapse_phrase_loops(&arabic).as_deref(),
+            Some("أنا أحاول أن الآن")
+        );
+    }
+
+    #[test]
+    fn ordinary_repetition_in_speech_is_left_alone() {
+        assert_eq!(collapse_phrase_loops("No, no, no. I said no."), None);
+        assert_eq!(collapse_phrase_loops("very very very good"), None);
+        assert_eq!(
+            collapse_phrase_loops("The quick brown fox jumps over the lazy dog."),
+            None
+        );
     }
 }

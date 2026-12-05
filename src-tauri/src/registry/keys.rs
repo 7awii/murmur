@@ -24,6 +24,7 @@ pub const AUDIO_FEEDBACK: &str = "dictation.audio_feedback";
 // ── Transcription ────────────────────────────────────────────────────────
 pub const TRANSCRIPTION_MODEL: &str = "transcription.model";
 pub const LANGUAGE: &str = "transcription.language";
+pub const MY_LANGUAGES: &str = "transcription.my_languages";
 pub const FINALIZE_TIMEOUT_MS: &str = "transcription.finalize_timeout_ms";
 
 // ── Output ───────────────────────────────────────────────────────────────

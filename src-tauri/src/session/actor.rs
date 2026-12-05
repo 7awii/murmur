@@ -27,7 +27,7 @@ use tokio::sync::mpsc;
 use crate::error::{AppError, ErrorCode};
 use crate::ipc::context::{AppState, SessionContext};
 use crate::pipeline::assembler::Assembler;
-use crate::pipeline::chunker::MAX_CHUNK_MS;
+use crate::pipeline::chunker::ChunkLimits;
 use crate::pipeline::worker::{AsrWorker, DecodeResult};
 use crate::pipeline::Chunker;
 use crate::ports::audio::{CaptureConfig, CaptureEvent, CaptureSession};
@@ -363,6 +363,9 @@ impl SessionActor {
         self.finalize_started = None;
         self.assembler.clear();
         self.chunker.clear();
+        self.chunker.set_limits(ChunkLimits::for_hardware(
+            self.ctx.ports.engine.capabilities().slow_hardware,
+        ));
         self.detected_language = None;
 
         let app_bundle_id = self
@@ -661,7 +664,7 @@ impl SessionActor {
         // Everything still to decode: the tail, plus any interior chunk not yet
         // back (sized at the chunker's maximum, since its length is not kept).
         let audio_to_decode_ms = tail.as_ref().map_or(0, |t| t.duration_ms())
-            + self.outstanding(&session_id) as u64 * MAX_CHUNK_MS;
+            + self.outstanding(&session_id) as u64 * self.chunker.limits().max_ms;
         let realtime_factor = self.ctx.ports.engine.capabilities().realtime_factor;
         let deadline = Duration::from_millis(adaptive_finalize_ms(
             pending.settings.finalize_timeout_ms,
@@ -852,6 +855,10 @@ impl SessionActor {
             // Otherwise pin whatever the first chunk identified.
             (None, Some(detected)) => LanguageHint::Pinned {
                 language: detected.clone(),
+            },
+            // Auto among the user's own languages, when they have said which.
+            (None, None) if !self.settings.my_languages.is_empty() => LanguageHint::AutoAmong {
+                languages: self.settings.my_languages.clone(),
             },
             (None, None) => LanguageHint::Auto,
         };

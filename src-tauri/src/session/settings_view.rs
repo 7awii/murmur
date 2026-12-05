@@ -31,6 +31,9 @@ pub struct SessionSettings {
     pub model_id: String,
     /// None means auto-detect. An explicit choice always beats detection.
     pub language: Option<LanguageCode>,
+    /// With `language` on auto, detection picks only among these. Empty means
+    /// any language.
+    pub my_languages: Vec<LanguageCode>,
     pub input_device: Option<String>,
     pub capture_mode: CaptureMode,
     pub cancel_countdown_ms: u64,
@@ -111,6 +114,10 @@ impl SessionSettings {
             model_id: read_choice(stored, keys::TRANSCRIPTION_MODEL)
                 .unwrap_or_else(|| crate::adapters::http_models::DEFAULT_MODEL_ID.to_string()),
             language,
+            my_languages: read_choices(stored, keys::MY_LANGUAGES)
+                .into_iter()
+                .map(LanguageCode)
+                .collect(),
             input_device,
             capture_mode,
             cancel_countdown_ms: read_number(stored, keys::CANCEL_COUNTDOWN_MS)
@@ -200,6 +207,13 @@ fn read_number(stored: &Stored, key: &str) -> Option<f64> {
     match effective_setting(stored, key)? {
         SettingValue::Number(value) => Some(value),
         _ => None,
+    }
+}
+
+fn read_choices(stored: &Stored, key: &str) -> Vec<String> {
+    match effective_setting(stored, key) {
+        Some(SettingValue::Choices(values)) => values,
+        _ => Vec::new(),
     }
 }
 

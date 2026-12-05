@@ -15,7 +15,14 @@
  */
 
 import { cn } from "@/lib/utils";
-import { HotkeyControl, NumberControl, SelectControl, TextControl, ToggleControl } from "./controls";
+import {
+  HotkeyControl,
+  MultiSelectControl,
+  NumberControl,
+  SelectControl,
+  TextControl,
+  ToggleControl,
+} from "./controls";
 import type { SettingDef } from "./types";
 
 export interface SettingControlProps {
@@ -29,6 +36,8 @@ function renderControl(setting: SettingDef) {
       return <ToggleControl setting={setting} />;
     case "select":
       return <SelectControl setting={setting} />;
+    case "multiselect":
+      return <MultiSelectControl setting={setting} />;
     case "number":
       return <NumberControl setting={setting} />;
     case "text":

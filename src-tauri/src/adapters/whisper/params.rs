@@ -84,10 +84,20 @@ impl DecodeProfile {
      *        5ms having produced nothing at all.
      *        So the two optimisations are mutually exclusive, and correctness
      *        wins: with Core ML live every chunk keeps the full 1500.
+     *
+     *        `slow_hardware` shrinks INTERIOR chunks too. Their full-context
+     *        latency is only "hidden behind the user still talking" when the
+     *        machine keeps up; an Intel Mac's CPU spent 4-6s on every interior
+     *        chunk whatever its length, fell behind, and the stop then waited
+     *        for it (3.5s stop-to-paste with no tail at all). Scaled, a chunk
+     *        costs time in proportion to its length. Apple Silicon is never
+     *        slow_hardware, so it keeps the full 1500 for interior chunks.
      * WHERE: adapters/whisper/engine.rs::transcribe, once per chunk.
      */
-    pub fn for_chunk(chunk: &AudioChunk, coreml_live: bool) -> Self {
-        if chunk.is_tail() && !coreml_live {
+    pub fn for_chunk(chunk: &AudioChunk, coreml_live: bool, slow_hardware: bool) -> Self {
+        if coreml_live {
+            Self::Background
+        } else if chunk.is_tail() || slow_hardware {
             Self::Tail
         } else {
             Self::Background
@@ -288,6 +298,8 @@ pub fn build_full_params<'a>(
 
 /**
  * WHAT:  The whisper language code for a hint, or None to auto-detect.
+ * WHY:   A set of one is a pin, not a detection. A larger set is resolved by
+ *        the engine with language::pick_among before this is consulted.
  * WHERE: Called by engine.rs before build_full_params, so the borrowed code
  *        outlives the params.
  */
@@ -295,6 +307,10 @@ pub fn language_code(hint: &LanguageHint) -> Option<&str> {
     match hint {
         LanguageHint::Auto => None,
         LanguageHint::Pinned { language } => Some(language.as_str()),
+        LanguageHint::AutoAmong { languages } => match languages.as_slice() {
+            [only] => Some(only.as_str()),
+            _ => None,
+        },
     }
 }
 
@@ -331,10 +347,13 @@ mod tests {
             end_ms: 1000,
             kind: crate::types::ChunkKind::Tail,
         };
-        assert_eq!(DecodeProfile::for_chunk(&tail, false), DecodeProfile::Tail);
+        assert_eq!(
+            DecodeProfile::for_chunk(&tail, false, false),
+            DecodeProfile::Tail
+        );
         // Core ML live: reducing the context would return an empty transcript.
         assert_eq!(
-            DecodeProfile::for_chunk(&tail, true),
+            DecodeProfile::for_chunk(&tail, true, true),
             DecodeProfile::Background
         );
     }
@@ -359,5 +378,38 @@ mod tests {
         let physical = physical_cores().expect("hw.physicalcpu is always present on macOS");
         assert!(physical <= logical_cores());
         assert_eq!(decode_thread_count(), threads_for_cores(physical));
+    }
+
+    /// Interior chunks keep the full context on fast hardware and shrink on
+    /// slow hardware, so a slow Mac's chunks cost time in proportion to length.
+    #[test]
+    fn interior_chunks_scale_their_context_only_on_slow_hardware() {
+        let interior = AudioChunk {
+            samples: vec![0.0; 16_000 * 4],
+            start_ms: 0,
+            end_ms: 4_000,
+            kind: crate::types::ChunkKind::Interior,
+        };
+        assert_eq!(
+            DecodeProfile::for_chunk(&interior, false, false),
+            DecodeProfile::Background
+        );
+        assert_eq!(
+            DecodeProfile::for_chunk(&interior, false, true),
+            DecodeProfile::Tail
+        );
+        // Core ML still wins: a reduced context would return empty text.
+        assert_eq!(
+            DecodeProfile::for_chunk(&interior, true, true),
+            DecodeProfile::Background
+        );
+    }
+
+    /// `translate` must stay off: on, every language comes back as English.
+    #[test]
+    fn translation_is_never_enabled() {
+        let source = include_str!("params.rs");
+        assert!(source.contains("set_translate(false)"));
+        assert!(!source.contains(&["set_translate(", "true)"].concat()));
     }
 }
