@@ -21,18 +21,21 @@ use std::ffi::c_int;
 use std::path::PathBuf;
 
 use parking_lot::RwLock;
-use whisper_rs::{WhisperContext, WhisperContextParameters};
+use whisper_rs::{WhisperContext, WhisperContextParameters, WhisperState};
 
 use crate::error::{AppError, AppResult, ErrorAction, ErrorCode};
 use crate::ports::{TranscribeRequest, TranscriptionEngine};
 use crate::types::{
-    AudioChunk, EngineCapabilities, EngineFeature, EngineId, LanguageCode, LanguageSupport,
-    TranscriptSegment, TARGET_SAMPLE_RATE,
+    AudioChunk, EngineCapabilities, EngineFeature, EngineId, LanguageCode, LanguageHint,
+    LanguageSupport, TranscriptSegment, TARGET_SAMPLE_RATE,
 };
 
 use super::benchmark::measure_realtime_factor;
 use super::coreml::coreml_encoder_path;
-use super::hallucination::{is_digital_silence, is_hallucination, rms_dbfs};
+use super::hallucination::{
+    collapse_phrase_loops, is_digital_silence, is_hallucination, is_repetition_loop, rms_dbfs,
+};
+use super::language::pick_among;
 use super::params::{build_full_params, decode_thread_count, language_code, DecodeProfile};
 use super::prompt::{fit_prompt, PROMPT_TOKEN_BUDGET, TOKENIZE_CAPACITY};
 use super::state_pool::StatePool;
@@ -142,6 +145,31 @@ impl WhisperEngine {
     }
 
     /**
+     * SOURCE OF TRUTH KEYWORDS: detect_among
+     * WHAT:  Runs whisper's language detector on this audio and returns the
+     *        likeliest of `languages`, or None to fall back to plain auto.
+     * WHERE: transcribe, for LanguageHint::AutoAmong. See language.rs.
+     */
+    fn detect_among(
+        &self,
+        state: &mut WhisperState,
+        samples: &[f32],
+        languages: &[LanguageCode],
+    ) -> Option<LanguageCode> {
+        let threads = usize::try_from(self.n_threads).unwrap_or(1).max(1);
+        let scored = state
+            .pcm_to_mel(samples, threads)
+            .and_then(|()| state.lang_detect(0, threads));
+        match scored {
+            Ok((_, probabilities)) => pick_among(&probabilities, languages),
+            Err(err) => {
+                tracing::warn!(?err, "language detection failed; letting whisper detect");
+                None
+            }
+        }
+    }
+
+    /**
      * SOURCE OF TRUTH KEYWORDS: coreml_in_use
      * WHAT:  True when this build can use Core ML AND an encoder is installed
      *        where whisper.cpp will find it.
@@ -185,6 +213,7 @@ impl TranscriptionEngine for WhisperEngine {
             ],
             // 0.0 until prepare() has measured it on this machine.
             realtime_factor: *self.measured_factor.read(),
+            slow_hardware: crate::types::is_slow_hardware(*self.measured_factor.read()),
             requires_download: true,
             runs_offline: true,
         }
@@ -220,9 +249,21 @@ impl TranscriptionEngine for WhisperEngine {
         }
 
         let mut params = WhisperContextParameters::default();
-        // Metal. The build enables it as a cargo feature; asking for the GPU
-        // here is what actually routes the encoder onto it.
-        params.use_gpu(true);
+        /*
+         * SOURCE OF TRUTH KEYWORDS: use_gpu, metal_apple_silicon_only,
+         *   metal_intel_empty_transcript, intel_mac_cpu_decode
+         * Metal on Apple Silicon only; Intel Macs decode on the CPU. The build
+         * enables Metal as a cargo feature, and asking for the GPU here is what
+         * routes the encoder onto it — but on an Intel Mac (Intel UHD / AMD
+         * Radeon) whisper.cpp's Metal path returns an EMPTY transcript for
+         * clear speech, with no error. Measured on an i9 MacBook Pro with a
+         * Radeon Pro 5500M: the same `say` sentence decoded to "" on Metal and
+         * to the exact sentence on the CPU. That silent empty result is what
+         * made dictation paste nothing there. Gated on the architecture rather
+         * than a setting because there is no Intel configuration where the
+         * Metal result is usable.
+         */
+        params.use_gpu(cfg!(target_arch = "aarch64"));
         // Flash attention is left off: it is mutually exclusive with DTW in
         // whisper-rs and interacts badly with a reduced audio_ctx, which is the
         // one optimisation this engine cannot give up.
@@ -302,22 +343,39 @@ impl TranscriptionEngine for WhisperEngine {
             return Ok(Vec::new());
         }
 
-        let language = language_code(&request.language);
         let prompt = request
             .prompt
             .as_deref()
             .and_then(|prompt| self.fit_prompt_for(model, prompt));
 
+        let mut lease = model.states.acquire(&model.context)?;
+        let state = lease.get()?;
+
+        // "My languages": detect, but answer only within the user's set, then
+        // decode pinned to the winner. See language.rs for why this costs no
+        // more than plain auto-detection.
+        let chosen = match &request.language {
+            LanguageHint::AutoAmong { languages } if languages.len() > 1 => {
+                self.detect_among(state, &chunk.samples, languages)
+            }
+            _ => None,
+        };
+        let language = chosen
+            .as_ref()
+            .map(LanguageCode::as_str)
+            .or_else(|| language_code(&request.language));
+
         let params = build_full_params(
-            DecodeProfile::for_chunk(chunk, self.coreml_in_use()),
+            DecodeProfile::for_chunk(
+                chunk,
+                self.coreml_in_use(),
+                crate::types::is_slow_hardware(*self.measured_factor.read()),
+            ),
             chunk.samples.len(),
             language,
             prompt.as_deref(),
             self.n_threads,
         );
-
-        let mut lease = model.states.acquire(&model.context)?;
-        let state = lease.get()?;
 
         state.full(params, &chunk.samples).map_err(|err| {
             AppError::new(
@@ -366,6 +424,22 @@ impl TranscriptionEngine for WhisperEngine {
                 level_dbfs,
             ) {
                 tracing::debug!(%text, no_speech, level_dbfs, "segment dropped as hallucination");
+                continue;
+            }
+
+            let text = match collapse_phrase_loops(&text) {
+                Some(collapsed) => {
+                    tracing::debug!(%collapsed, "collapsed a phrase repeated inside a segment");
+                    collapsed
+                }
+                None => text,
+            };
+
+            let previous = segments
+                .last()
+                .map(|kept: &TranscriptSegment| kept.text.as_str());
+            if is_repetition_loop(previous, &text) {
+                tracing::debug!(%text, "segment dropped as a decoder repetition loop");
                 continue;
             }
 

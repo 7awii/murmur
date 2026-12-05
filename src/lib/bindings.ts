@@ -291,6 +291,11 @@ export type EngineCapabilities = {
 	features: EngineFeature[],
 	/**  Measured on this machine, not taken from a datasheet. */
 	realtime_factor: number | null,
+	/**
+	 *  This machine transcribes too slowly for the default model to feel
+	 *  instant. Derived by `is_slow_hardware`; drives the model recommendation.
+	 */
+	slow_hardware: boolean,
 	requires_download: boolean,
 	runs_offline: boolean,
 };
@@ -554,7 +559,13 @@ export type ModelDescriptor = {
 	size_bytes: number,
 	/**  Rough resident memory once loaded, so an 8GB machine can be warned. */
 	approx_ram_mb: number,
+	/**
+	 *  The model installed unless the user chooses otherwise, on THIS machine's
+	 *  architecture. See adapters/http_models/catalog.rs DEFAULT_MODEL_ID.
+	 */
 	is_default: boolean,
+	/**  Light enough to stay responsive where `is_slow_hardware` is true. */
+	suits_slow_hardware: boolean,
 };
 
 export type ModelDownloadProgress = {
@@ -572,9 +583,19 @@ export type ModelReport = {
 	state: ModelState,
 	/**  Absolute path, present only once the file is hash-verified. */
 	path: string | null,
+	/**  The model to suggest on THIS machine. See ModelDescriptor::is_recommended. */
+	recommended: boolean,
 };
 
-export type ModelState = { kind: "NOT_DOWNLOADED" } | { kind: "DOWNLOADING"; received_bytes: number; total_bytes: number } | { kind: "VERIFYING" } | 
+export type ModelState = { kind: "NOT_DOWNLOADED" } | { kind: "DOWNLOADING"; received_bytes: number; total_bytes: number } | 
+/**
+ *  Part of the file is on disk but no download is running — the app quit
+ *  or the network dropped mid-download. Resumable from `received_bytes`.
+ *  Distinct from Downloading, which the UI treats as busy and so offers no
+ *  button: reporting a stale partial as Downloading left the user staring
+ *  at a progress bar that would never move, with no way to resume.
+ */
+{ kind: "INTERRUPTED"; received_bytes: number; total_bytes: number } | { kind: "VERIFYING" } | 
 /**
  *  Downloaded and hash-verified, but the Neural Engine has not compiled it
  *  yet. That compile takes 15-60s once per machine and must never happen on
@@ -894,7 +915,9 @@ export type SettingDef = {
  */
 export type SettingKind = { kind: "TOGGLE" } | { kind: "TEXT"; placeholder: string | null; max_len: number | null } | { kind: "NUMBER"; min: number | null; max: number | null; step: number | null; unit: string | null } | { kind: "CHOICE"; options: SettingChoice[] } | 
 /**  A choice whose options are only knowable at runtime. */
-{ kind: "DYNAMIC_CHOICE"; source: ChoiceSource } | { kind: "HOTKEY" };
+{ kind: "DYNAMIC_CHOICE"; source: ChoiceSource } | 
+/**  Several values from a runtime option list — "My languages". */
+{ kind: "DYNAMIC_MULTI_CHOICE"; source: ChoiceSource } | { kind: "HOTKEY" };
 
 /**
  * 
@@ -920,7 +943,9 @@ export type SettingSection = "RECORDING" | "TRANSCRIPTION" | "OUTPUT" | "VOCABUL
  *  *        SettingDef before a write is accepted.
  *  
  */
-export type SettingValue = { type: "BOOL"; value: boolean } | { type: "NUMBER"; value: number | null } | { type: "TEXT"; value: string } | { type: "CHOICE"; value: string } | { type: "HOTKEY"; value: HotkeyBinding };
+export type SettingValue = { type: "BOOL"; value: boolean } | { type: "NUMBER"; value: number | null } | { type: "TEXT"; value: string } | { type: "CHOICE"; value: string } | 
+/**  The values picked in a DynamicMultiChoice, in the order chosen. */
+{ type: "CHOICES"; value: string[] } | { type: "HOTKEY"; value: HotkeyBinding };
 
 export type SettingsChanged = {
 	/**  The setting that changed, or None when many changed at once. */

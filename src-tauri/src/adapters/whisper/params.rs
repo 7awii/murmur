@@ -84,10 +84,20 @@ impl DecodeProfile {
      *        5ms having produced nothing at all.
      *        So the two optimisations are mutually exclusive, and correctness
      *        wins: with Core ML live every chunk keeps the full 1500.
+     *
+     *        `slow_hardware` shrinks INTERIOR chunks too. Their full-context
+     *        latency is only "hidden behind the user still talking" when the
+     *        machine keeps up; an Intel Mac's CPU spent 4-6s on every interior
+     *        chunk whatever its length, fell behind, and the stop then waited
+     *        for it (3.5s stop-to-paste with no tail at all). Scaled, a chunk
+     *        costs time in proportion to its length. Apple Silicon is never
+     *        slow_hardware, so it keeps the full 1500 for interior chunks.
      * WHERE: adapters/whisper/engine.rs::transcribe, once per chunk.
      */
-    pub fn for_chunk(chunk: &AudioChunk, coreml_live: bool) -> Self {
-        if chunk.is_tail() && !coreml_live {
+    pub fn for_chunk(chunk: &AudioChunk, coreml_live: bool, slow_hardware: bool) -> Self {
+        if coreml_live {
+            Self::Background
+        } else if chunk.is_tail() || slow_hardware {
             Self::Tail
         } else {
             Self::Background
@@ -122,19 +132,80 @@ pub fn audio_ctx_for(sample_count: usize) -> c_int {
 }
 
 /**
- * WHAT:  Threads for one decode: available parallelism minus two, floor of one.
+ * SOURCE OF TRUTH KEYWORDS: decode_thread_count, threads_for_cores,
+ *   decode_cores, physical_cores, hw_physicalcpu, smt_oversubscription
+ * WHAT:  Threads for one decode: physical cores minus two, floor of one.
  * WHY:   docs/03 §2.2 asks for physical cores minus two, leaving headroom for
  *        the CoreAudio realtime thread and the UI. On Apple Silicon there is no
- *        SMT, so `available_parallelism` already reports physical cores — which
- *        is why this is correct here and would not be on an x86 host.
+ *        SMT, so `available_parallelism` already reports physical cores and is
+ *        used unchanged. On an Intel Mac it reports hyperthreads: an 8-core i9
+ *        got 14 threads, oversubscribing every core and slowing a decode that
+ *        was already slower than speech. There the count comes from
+ *        `hw.physicalcpu` instead.
  * WHERE: Read once when the engine is constructed.
  */
 pub fn decode_thread_count() -> c_int {
-    let logical = std::thread::available_parallelism()
+    threads_for_cores(decode_cores())
+}
+
+/// Cores minus the two kept for audio and UI, never fewer than one thread.
+fn threads_for_cores(cores: usize) -> c_int {
+    c_int::try_from(cores.saturating_sub(2).max(1)).unwrap_or(1)
+}
+
+fn logical_cores() -> usize {
+    std::thread::available_parallelism()
         .map(std::num::NonZeroUsize::get)
-        .unwrap_or(4);
-    let usable = logical.saturating_sub(2).max(1);
-    c_int::try_from(usable).unwrap_or(1)
+        .unwrap_or(4)
+}
+
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+fn decode_cores() -> usize {
+    physical_cores().unwrap_or_else(logical_cores)
+}
+
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+fn decode_cores() -> usize {
+    logical_cores()
+}
+
+/**
+ * WHAT:  Physical core count from `sysctlbyname("hw.physicalcpu")`, or None.
+ * WHY:   std only exposes logical CPUs, and pulling in a crate for one integer
+ *        is more dependency than this call. None on any failure, so the caller
+ *        falls back to the logical count rather than guessing.
+ * WHERE: decode_cores, on Intel Macs only.
+ */
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+fn physical_cores() -> Option<usize> {
+    let mut value: c_int = 0;
+    let mut len = std::mem::size_of::<c_int>();
+    // SAFETY: the name is a NUL-terminated literal, `value` is a live c_int
+    // whose size is passed in `len`, and no new value is being written.
+    let status = unsafe {
+        sysctlbyname(
+            c"hw.physicalcpu".as_ptr(),
+            (&mut value as *mut c_int).cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if status != 0 || len != std::mem::size_of::<c_int>() {
+        return None;
+    }
+    usize::try_from(value).ok().filter(|cores| *cores > 0)
+}
+
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+unsafe extern "C" {
+    fn sysctlbyname(
+        name: *const std::ffi::c_char,
+        oldp: *mut std::ffi::c_void,
+        oldlenp: *mut usize,
+        newp: *mut std::ffi::c_void,
+        newlen: usize,
+    ) -> c_int;
 }
 
 /**
@@ -227,6 +298,8 @@ pub fn build_full_params<'a>(
 
 /**
  * WHAT:  The whisper language code for a hint, or None to auto-detect.
+ * WHY:   A set of one is a pin, not a detection. A larger set is resolved by
+ *        the engine with language::pick_among before this is consulted.
  * WHERE: Called by engine.rs before build_full_params, so the borrowed code
  *        outlives the params.
  */
@@ -234,6 +307,10 @@ pub fn language_code(hint: &LanguageHint) -> Option<&str> {
     match hint {
         LanguageHint::Auto => None,
         LanguageHint::Pinned { language } => Some(language.as_str()),
+        LanguageHint::AutoAmong { languages } => match languages.as_slice() {
+            [only] => Some(only.as_str()),
+            _ => None,
+        },
     }
 }
 
@@ -270,10 +347,13 @@ mod tests {
             end_ms: 1000,
             kind: crate::types::ChunkKind::Tail,
         };
-        assert_eq!(DecodeProfile::for_chunk(&tail, false), DecodeProfile::Tail);
+        assert_eq!(
+            DecodeProfile::for_chunk(&tail, false, false),
+            DecodeProfile::Tail
+        );
         // Core ML live: reducing the context would return an empty transcript.
         assert_eq!(
-            DecodeProfile::for_chunk(&tail, true),
+            DecodeProfile::for_chunk(&tail, true, true),
             DecodeProfile::Background
         );
     }
@@ -281,5 +361,55 @@ mod tests {
     #[test]
     fn thread_count_never_reaches_zero() {
         assert!(decode_thread_count() >= 1);
+    }
+
+    #[test]
+    fn two_cores_are_left_for_audio_and_ui() {
+        assert_eq!(threads_for_cores(8), 6);
+        assert_eq!(threads_for_cores(10), 8);
+        assert_eq!(threads_for_cores(2), 1);
+        assert_eq!(threads_for_cores(0), 1);
+    }
+
+    /// The Intel regression: hyperthreads must not be counted as cores.
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    #[test]
+    fn intel_macs_count_physical_cores_not_hyperthreads() {
+        let physical = physical_cores().expect("hw.physicalcpu is always present on macOS");
+        assert!(physical <= logical_cores());
+        assert_eq!(decode_thread_count(), threads_for_cores(physical));
+    }
+
+    /// Interior chunks keep the full context on fast hardware and shrink on
+    /// slow hardware, so a slow Mac's chunks cost time in proportion to length.
+    #[test]
+    fn interior_chunks_scale_their_context_only_on_slow_hardware() {
+        let interior = AudioChunk {
+            samples: vec![0.0; 16_000 * 4],
+            start_ms: 0,
+            end_ms: 4_000,
+            kind: crate::types::ChunkKind::Interior,
+        };
+        assert_eq!(
+            DecodeProfile::for_chunk(&interior, false, false),
+            DecodeProfile::Background
+        );
+        assert_eq!(
+            DecodeProfile::for_chunk(&interior, false, true),
+            DecodeProfile::Tail
+        );
+        // Core ML still wins: a reduced context would return empty text.
+        assert_eq!(
+            DecodeProfile::for_chunk(&interior, true, true),
+            DecodeProfile::Background
+        );
+    }
+
+    /// `translate` must stay off: on, every language comes back as English.
+    #[test]
+    fn translation_is_never_enabled() {
+        let source = include_str!("params.rs");
+        assert!(source.contains("set_translate(false)"));
+        assert!(!source.contains(&["set_translate(", "true)"].concat()));
     }
 }

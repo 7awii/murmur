@@ -308,12 +308,16 @@ impl From<serde_json::Error> for AppError {
 
 impl From<reqwest::Error> for AppError {
     fn from(err: reqwest::Error) -> Self {
-        Self::new(
-            ErrorCode::Network,
-            "The download could not be reached. Check your connection and try again.",
-        )
-        .recoverable()
-        .with_action(ErrorAction::Retry)
-        .with_detail(err)
+        // A stall is a connection that opened and went quiet, not one that
+        // never connected; the bytes so far are kept, so say Resume.
+        let message = if err.is_timeout() {
+            "The download stopped responding. Resume it to continue from where it stopped."
+        } else {
+            "The download could not be reached. Check your connection and try again."
+        };
+        Self::new(ErrorCode::Network, message)
+            .recoverable()
+            .with_action(ErrorAction::Retry)
+            .with_detail(err)
     }
 }

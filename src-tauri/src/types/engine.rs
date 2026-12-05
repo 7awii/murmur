@@ -102,6 +102,9 @@ pub struct EngineCapabilities {
     pub features: Vec<EngineFeature>,
     /// Measured on this machine, not taken from a datasheet.
     pub realtime_factor: f32,
+    /// This machine transcribes too slowly for the default model to feel
+    /// instant. Derived by `is_slow_hardware`; drives the model recommendation.
+    pub slow_hardware: bool,
     pub requires_download: bool,
     pub runs_offline: bool,
 }
@@ -110,6 +113,28 @@ impl EngineCapabilities {
     pub fn has(&self, feature: EngineFeature) -> bool {
         self.features.contains(&feature)
     }
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: COMFORTABLE_REALTIME_FACTOR, is_slow_hardware,
+ *   slow_hardware, intel_mac, recommend_small_model
+ * WHAT:  Whether this machine is too slow for the default model, from its CPU
+ *        architecture and the realtime factor measured at engine prepare.
+ * WHY:   Below ~1.5x realtime, a dictation's words arrive noticeably after the
+ *        key is released, and below 1x they fall further behind the longer
+ *        someone speaks. Intel Macs always count: they decode on the CPU (Metal
+ *        returns empty text there — see adapters/whisper/engine.rs), and the
+ *        measured factor on an i9 MacBook Pro was 0.38–0.77. An unmeasured
+ *        factor (0.0, before prepare) is NOT slow on Apple Silicon, so nothing
+ *        is recommended on a guess.
+ * WHERE: Filled into EngineCapabilities by the whisper engine; read by the model
+ *        manager's recommendation and the default model choice.
+ */
+pub const COMFORTABLE_REALTIME_FACTOR: f32 = 1.5;
+
+pub fn is_slow_hardware(realtime_factor: f32) -> bool {
+    let measured = realtime_factor.is_finite() && realtime_factor > 0.0;
+    cfg!(target_arch = "x86_64") || (measured && realtime_factor < COMFORTABLE_REALTIME_FACTOR)
 }
 
 /**
@@ -133,7 +158,29 @@ pub struct ModelDescriptor {
     /// Rough resident memory once loaded, so an 8GB machine can be warned.
     #[specta(type = TsNumber)]
     pub approx_ram_mb: u64,
+    /// The model installed unless the user chooses otherwise, on THIS machine's
+    /// architecture. See adapters/http_models/catalog.rs DEFAULT_MODEL_ID.
     pub is_default: bool,
+    /// Light enough to stay responsive where `is_slow_hardware` is true.
+    pub suits_slow_hardware: bool,
+}
+
+impl ModelDescriptor {
+    /**
+     * SOURCE OF TRUTH KEYWORDS: is_recommended, model_recommendation
+     * WHAT:  Whether to suggest this model on a machine of the given speed.
+     * WHY:   On slow hardware the light model, whatever the default; otherwise
+     *        the default. A suggestion only: it never changes the setting, so
+     *        an explicit choice of the large model on an Intel Mac stands.
+     * WHERE: ModelReport, rendered as a badge by the model manager.
+     */
+    pub fn is_recommended(&self, slow_hardware: bool) -> bool {
+        if slow_hardware {
+            self.suits_slow_hardware
+        } else {
+            self.is_default
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -141,6 +188,17 @@ pub struct ModelDescriptor {
 pub enum ModelState {
     NotDownloaded,
     Downloading {
+        #[specta(type = TsNumber)]
+        received_bytes: u64,
+        #[specta(type = TsNumber)]
+        total_bytes: u64,
+    },
+    /// Part of the file is on disk but no download is running — the app quit
+    /// or the network dropped mid-download. Resumable from `received_bytes`.
+    /// Distinct from Downloading, which the UI treats as busy and so offers no
+    /// button: reporting a stale partial as Downloading left the user staring
+    /// at a progress bar that would never move, with no way to resume.
+    Interrupted {
         #[specta(type = TsNumber)]
         received_bytes: u64,
         #[specta(type = TsNumber)]
@@ -164,4 +222,44 @@ pub struct DownloadProgress {
     pub total_bytes: u64,
     #[specta(type = TsNumber)]
     pub bytes_per_second: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slow_hardware_follows_the_measured_speed_and_the_architecture() {
+        assert!(is_slow_hardware(0.7), "below realtime is slow everywhere");
+        assert!(
+            is_slow_hardware(1.2),
+            "below the comfortable factor is slow"
+        );
+        // Apple Silicon at 35x is fast; Intel always counts as slow.
+        assert_eq!(is_slow_hardware(35.0), cfg!(target_arch = "x86_64"));
+        // Unmeasured is not evidence of slowness on Apple Silicon.
+        assert_eq!(is_slow_hardware(0.0), cfg!(target_arch = "x86_64"));
+    }
+
+    fn descriptor(is_default: bool, suits_slow_hardware: bool) -> ModelDescriptor {
+        ModelDescriptor {
+            id: ModelId("m".into()),
+            display_name: "M".into(),
+            description: String::new(),
+            url: String::new(),
+            sha256: String::new(),
+            size_bytes: 1,
+            approx_ram_mb: 1,
+            is_default,
+            suits_slow_hardware,
+        }
+    }
+
+    #[test]
+    fn slow_hardware_is_recommended_the_light_model() {
+        let large = descriptor(true, false);
+        let small = descriptor(false, true);
+        assert!(small.is_recommended(true) && !large.is_recommended(true));
+        assert!(large.is_recommended(false) && !small.is_recommended(false));
+    }
 }

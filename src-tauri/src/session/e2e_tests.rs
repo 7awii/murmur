@@ -393,6 +393,9 @@ async fn await_delivery(harness: &Harness) {
     }
 }
 
+/// Timing tests with a fake engine slower than speech. See its header.
+mod slow_engine;
+
 #[cfg(test)]
 mod tests {
     use super::*;

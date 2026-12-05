@@ -26,7 +26,9 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use crate::ports::engine::{TranscribeRequest, TranscriptionEngine};
-use crate::types::{AudioChunk, ChunkKind, LatencyStage, TranscriptSegment, SessionId};
+use crate::types::{
+    AudioChunk, ChunkKind, LanguageCode, LanguageHint, LatencyStage, SessionId, TranscriptSegment,
+};
 
 /**
  * How many chunks may wait to be decoded. Small on purpose: chunks are 8-15
@@ -104,15 +106,38 @@ impl AsrWorker {
             .spawn(move || {
                 tracing::debug!("ASR worker started");
 
+                /*
+                 * SOURCE OF TRUTH KEYWORDS: recording_language_lock,
+                 *   one_language_per_recording, detect_once
+                 * The language the current recording's first decode detected.
+                 * Every later chunk of the SAME recording that arrives asking
+                 * for detection is pinned to it instead. The actor pins too,
+                 * but only once that first decode has come back — on a slow
+                 * Mac that is seconds later, and every chunk queued meanwhile
+                 * re-detected, so one recording came back half Arabic, half
+                 * English. This thread decodes a recording's chunks in order,
+                 * so it is the one place the answer is always known in time.
+                 * Keyed by session: the next recording detects afresh.
+                 */
+                let mut locked: Option<(SessionId, LanguageCode)> = None;
+
                 while let Ok(item) = receiver.recv() {
                     let WorkItem::Decode {
                         chunk,
-                        request,
+                        mut request,
                         session_id,
                     } = item
                     else {
                         break;
                     };
+
+                    if let Some((locked_session, language)) = &locked {
+                        if *locked_session == session_id && request.language.detects() {
+                            request.language = LanguageHint::Pinned {
+                                language: language.clone(),
+                            };
+                        }
+                    }
 
                     let kind = chunk.kind;
                     // Only the tail is on the critical path; background chunks
@@ -125,6 +150,16 @@ impl AsrWorker {
                     let started = Instant::now();
                     let outcome = engine.transcribe(&chunk, &request);
                     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+
+                    let already_locked = locked.as_ref().is_some_and(|(id, _)| *id == session_id);
+                    if !already_locked {
+                        if let Ok(segments) = &outcome {
+                            if let Some(language) = segments.iter().find_map(|s| s.language.clone())
+                            {
+                                locked = Some((session_id.clone(), language));
+                            }
+                        }
+                    }
 
                     let result = match outcome {
                         Ok(segments) => DecodeResult {
@@ -299,6 +334,7 @@ mod tests {
                 languages: LanguageSupport::All,
                 features: vec![],
                 realtime_factor: 1.0,
+                slow_hardware: false,
                 requires_download: false,
                 runs_offline: true,
             }
@@ -438,6 +474,7 @@ mod tests {
                     languages: LanguageSupport::All,
                     features: vec![],
                     realtime_factor: 1.0,
+                    slow_hardware: false,
                     requires_download: false,
                     runs_offline: true,
                 }
@@ -471,5 +508,95 @@ mod tests {
         worker.submit(chunk(1000, ChunkKind::Interior), TranscribeRequest::default(), SessionId::new());
         let second = rx.recv().await.expect("a second result");
         assert!(second.error.is_some());
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: DetectingEngine
+     * WHAT:  An engine whose auto-detection answers from a script (Arabic,
+     *        then English), and which honours a pinned language.
+     * WHY:   Stands in for whisper re-detecting per chunk on a bilingual
+     *        speaker: each Auto decode may land on a different language.
+     */
+    struct DetectingEngine {
+        detections: parking_lot::Mutex<Vec<&'static str>>,
+    }
+
+    impl TranscriptionEngine for DetectingEngine {
+        fn capabilities(&self) -> EngineCapabilities {
+            FakeEngine {
+                delay: std::time::Duration::ZERO,
+            }
+            .capabilities()
+        }
+        fn prepare(&self) -> AppResult<()> {
+            Ok(())
+        }
+        fn is_ready(&self) -> bool {
+            true
+        }
+        fn transcribe(
+            &self,
+            chunk: &AudioChunk,
+            request: &TranscribeRequest,
+        ) -> AppResult<Vec<TranscriptSegment>> {
+            let language = match &request.language {
+                LanguageHint::Pinned { language } => language.clone(),
+                _ => LanguageCode(self.detections.lock().remove(0).to_string()),
+            };
+            Ok(vec![TranscriptSegment {
+                text: "words".into(),
+                start_ms: chunk.start_ms,
+                end_ms: chunk.end_ms,
+                language: Some(language),
+            }])
+        }
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: one_language_per_recording
+     * WHAT:  Every chunk of one recording decodes in the language its first
+     *        decode detected, even chunks queued before that detection ran.
+     * WHY:   On a slow Mac the first decode takes seconds, so later chunks were
+     *        already queued with Auto and each re-detected: one recording came
+     *        back half Arabic, half English. A new recording detects afresh.
+     */
+    #[tokio::test]
+    async fn every_chunk_of_a_recording_uses_the_language_its_first_chunk_detected() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let worker = AsrWorker::spawn(
+            Arc::new(DetectingEngine {
+                detections: parking_lot::Mutex::new(vec!["ar", "en", "en"]),
+            }),
+            tx,
+        )
+        .expect("spawn");
+
+        let recording = SessionId::new();
+        for (start, kind) in [(0, ChunkKind::Interior), (8_000, ChunkKind::Tail)] {
+            assert!(worker.submit(
+                chunk(start, kind),
+                TranscribeRequest::default(),
+                recording.clone()
+            ));
+        }
+        let mut languages = Vec::new();
+        for _ in 0..2 {
+            let result = rx.recv().await.expect("a result");
+            languages.extend(result.segments.into_iter().filter_map(|s| s.language));
+        }
+        assert_eq!(
+            languages,
+            vec![LanguageCode("ar".into()), LanguageCode("ar".into())],
+            "a recording switched language between its chunks"
+        );
+
+        // The next recording is not stuck with the last one's language.
+        assert!(worker.submit(
+            chunk(0, ChunkKind::Tail),
+            TranscribeRequest::default(),
+            SessionId::new()
+        ));
+        let next = rx.recv().await.expect("a result");
+        assert_eq!(next.segments[0].language, Some(LanguageCode("en".into())));
     }
 }

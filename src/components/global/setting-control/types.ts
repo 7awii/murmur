@@ -1,6 +1,7 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: SettingDef, SettingKind, ToggleSetting, SelectSetting,
- *   NumberSetting, TextSetting, HotkeySetting, CustomSetting, SettingOption, HotkeyCapture
+ *   MultiSelectSetting, NumberSetting, TextSetting, HotkeySetting, CustomSetting,
+ *   SettingOption, HotkeyCapture
  * WHAT:  The declarative shape a settings row is rendered from — a discriminated
  *        union on `kind`, plus the option and hotkey-capture types.
  * WHY:   The Rust registry is the single source of truth for what the app has,
@@ -16,7 +17,7 @@
 
 import type { ReactNode } from "react";
 
-export type SettingKind = "toggle" | "select" | "number" | "text" | "hotkey" | "custom";
+export type SettingKind = "toggle" | "select" | "multiselect" | "number" | "text" | "hotkey" | "custom";
 
 export interface SettingOption {
   value: string;
@@ -53,6 +54,16 @@ export interface SelectSetting extends SettingBase {
   value: string;
   options: readonly SettingOption[];
   onChange: (value: string) => void;
+}
+
+/** Several values from one option list, kept in the order they were added. */
+export interface MultiSelectSetting extends SettingBase {
+  kind: "multiselect";
+  value: readonly string[];
+  options: readonly SettingOption[];
+  /** Shown as the add control's first entry. */
+  placeholder?: string;
+  onChange: (value: string[]) => void;
 }
 
 export interface NumberSetting extends SettingBase {
@@ -94,6 +105,7 @@ export interface CustomSetting extends SettingBase {
 export type SettingDef =
   | ToggleSetting
   | SelectSetting
+  | MultiSelectSetting
   | NumberSetting
   | TextSetting
   | HotkeySetting

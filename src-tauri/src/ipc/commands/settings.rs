@@ -53,6 +53,9 @@ pub async fn get_settings(
     .await
 }
 
+/// The most values a multi-choice setting accepts.
+const MAX_CHOICES: usize = 8;
+
 #[derive(Debug, serde::Deserialize, specta::Type)]
 pub struct SetSettingInput {
     pub key: String,
@@ -79,6 +82,14 @@ impl Validate for SetSettingInput {
         // does nothing. See HotkeyBinding::bindable for both ways that happens.
         if let SettingValue::Hotkey(binding) = &self.value {
             binding.bindable()?;
+        }
+
+        // Bounded so a malformed write cannot store an unbounded list; no one
+        // dictates in more languages than this.
+        if let SettingValue::Choices(values) = &self.value {
+            if values.len() > MAX_CHOICES || values.iter().any(|v| v.is_empty() || v.len() > 32) {
+                return Err(format!("That is not a valid value for {}.", def.label));
+            }
         }
 
         if let (SettingValue::Number(value), crate::types::SettingKind::Number { min, max, .. }) =

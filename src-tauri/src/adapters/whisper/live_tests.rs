@@ -406,6 +406,14 @@
             );
             return;
         }
+        // On slow hardware interior chunks are scaled too (DecodeProfile::
+        // for_chunk), so there is no full-context decode left to compare with.
+        if engine.capabilities().slow_hardware {
+            eprintln!(
+                "skipped: slow hardware, so the adapter deliberately scales every chunk's encoder context"
+            );
+            return;
+        }
         let request = english();
 
         let median = |kind: ChunkKind| -> f64 {

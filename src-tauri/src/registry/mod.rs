@@ -301,10 +301,10 @@ fn build_capabilities() -> Vec<Capability> {
                 dynamic_choice(
                     keys::TRANSCRIPTION_MODEL,
                     "Model",
-                    "Larger models are more accurate; smaller ones use less memory.",
+                    "Larger models are more accurate; smaller ones use less memory and keep up on Intel Macs. Takes effect the next time Murmur starts.",
                     SettingSection::Transcription,
                     ChoiceSource::Models,
-                    "large-v3-turbo-q5_0",
+                    crate::adapters::http_models::DEFAULT_MODEL_ID,
                 ),
                 SettingDef {
                     key: text(keys::LANGUAGE),
@@ -315,6 +315,25 @@ fn build_capabilities() -> Vec<Capability> {
                         source: ChoiceSource::Languages,
                     },
                     default: SettingValue::Choice(text("auto")),
+                    requires_engine: vec![EngineFeature::LanguageAutoDetect],
+                    requires_permission: vec![],
+                    advanced: false,
+                },
+                /*
+                 * SOURCE OF TRUTH KEYWORDS: my_languages_setting
+                 * Used only while Language is Auto: detection then answers
+                 * from this set alone, once per recording. Empty means any of
+                 * the 99. See adapters/whisper/language.rs.
+                 */
+                SettingDef {
+                    key: text(keys::MY_LANGUAGES),
+                    label: text("My languages"),
+                    description: text("The languages you dictate in. With Language on Auto, Murmur only ever picks one of these, once per recording. Leave empty to allow any."),
+                    section: SettingSection::Transcription,
+                    kind: SettingKind::DynamicMultiChoice {
+                        source: ChoiceSource::Languages,
+                    },
+                    default: SettingValue::Choices(Vec::new()),
                     requires_engine: vec![EngineFeature::LanguageAutoDetect],
                     requires_permission: vec![],
                     advanced: false,
@@ -693,6 +712,7 @@ mod tests {
             keys::AUDIO_FEEDBACK,
             keys::TRANSCRIPTION_MODEL,
             keys::LANGUAGE,
+            keys::MY_LANGUAGES,
             keys::FINALIZE_TIMEOUT_MS,
             keys::AUTO_PASTE,
             keys::RESTORE_CLIPBOARD,
