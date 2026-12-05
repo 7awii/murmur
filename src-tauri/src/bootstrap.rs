@@ -384,13 +384,19 @@ fn pick_model(
  *
  *        `Failed` counts as worth trying: the recorded failure may have been a
  *        bad hash on a file that has since been replaced by hand, and `ensure`
- *        re-hashes rather than trusting the verdict. `NotDownloaded` is the one
- *        state that must return false, because acting on it means DOWNLOADING,
- *        and choosing what to download is onboarding's job.
+ *        re-hashes rather than trusting the verdict. `NotDownloaded` must
+ *        return false, because acting on it means DOWNLOADING, and choosing
+ *        what to download is onboarding's job. A partial file (`Interrupted`,
+ *        or `Downloading` from another caller) is the same: `ensure` on it
+ *        resumes a download, which the user has to ask for.
  * WHERE: prepare_engine's warm-up thread.
  */
 fn worth_warming(state: &crate::types::ModelState) -> bool {
-    !matches!(state, crate::types::ModelState::NotDownloaded)
+    use crate::types::ModelState;
+    !matches!(
+        state,
+        ModelState::NotDownloaded | ModelState::Interrupted { .. } | ModelState::Downloading { .. }
+    )
 }
 
 /**
@@ -1690,10 +1696,22 @@ mod tests {
     fn the_startup_warm_up_never_acts_on_a_missing_model() {
         use crate::types::ModelState;
 
-        assert!(
-            !worth_warming(&ModelState::NotDownloaded),
-            "the warm-up would download a model the user has not chosen yet"
-        );
+        for partial in [
+            ModelState::NotDownloaded,
+            ModelState::Interrupted {
+                received_bytes: 1,
+                total_bytes: 2,
+            },
+            ModelState::Downloading {
+                received_bytes: 1,
+                total_bytes: 2,
+            },
+        ] {
+            assert!(
+                !worth_warming(&partial),
+                "the warm-up would download (or resume) a model nobody asked for: {partial:?}"
+            );
+        }
 
         for state in [
             ModelState::Ready,

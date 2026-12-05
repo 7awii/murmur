@@ -587,7 +587,15 @@ export type ModelReport = {
 	recommended: boolean,
 };
 
-export type ModelState = { kind: "NOT_DOWNLOADED" } | { kind: "DOWNLOADING"; received_bytes: number; total_bytes: number } | { kind: "VERIFYING" } | 
+export type ModelState = { kind: "NOT_DOWNLOADED" } | { kind: "DOWNLOADING"; received_bytes: number; total_bytes: number } | 
+/**
+ *  Part of the file is on disk but no download is running — the app quit
+ *  or the network dropped mid-download. Resumable from `received_bytes`.
+ *  Distinct from Downloading, which the UI treats as busy and so offers no
+ *  button: reporting a stale partial as Downloading left the user staring
+ *  at a progress bar that would never move, with no way to resume.
+ */
+{ kind: "INTERRUPTED"; received_bytes: number; total_bytes: number } | { kind: "VERIFYING" } | 
 /**
  *  Downloaded and hash-verified, but the Neural Engine has not compiled it
  *  yet. That compile takes 15-60s once per machine and must never happen on
