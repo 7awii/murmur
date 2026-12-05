@@ -46,10 +46,10 @@ concurrency:
 
 jobs:
   macos:
-    # macOS 14+ runners are Apple silicon. Both halves of the universal binary
+    # macOS 15 runners are Apple silicon (the macos-14 image was retired). Both halves of the universal binary
     # are cross-compiled from here, which is why the x86_64 target is added
     # explicitly below.
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 90
 
     steps:
