@@ -13,7 +13,11 @@
  *        to Ready when the background check finishes, so a fetch-once list would
  *        sit on Verifying forever. The override is dropped the moment we issue a
  *        command against that model, because a delete makes every earlier state
- *        we were told about a lie. OPTIMIZING is given its own
+ *        we were told about a lie. INTERRUPTED is a partial file with no
+ *        download running: it shows how far it got and offers Resume, because
+ *        reporting it as DOWNLOADING once left a bar that never moved and no
+ *        button to press. A download that fails says why on its own row
+ *        instead of vanishing silently. OPTIMIZING is given its own
  *        wording and its own expectation: it takes 15-60s once per machine, and
  *        a user who is not told that assumes the app has frozen on first run.
  *        On a Mac the engine measured as slow (`slow_hardware`), one line above
@@ -42,6 +46,7 @@ import { ErrorSurface, ProgressBar, Skeleton } from "@/components/global";
 const STATE_LABEL: Readonly<Record<ModelState["kind"], string>> = {
   NOT_DOWNLOADED: "Not downloaded",
   DOWNLOADING: "Downloading",
+  INTERRUPTED: "Download interrupted",
   VERIFYING: "Verifying",
   OPTIMIZING: "Optimising for the Neural Engine — 15 to 60 seconds, once",
   READY: "Ready",
@@ -53,6 +58,7 @@ export function ModelManager() {
   const capabilities = useCommand(commands.getEngineCapabilities, []);
   const [progress, setProgress] = useState<Readonly<Record<string, DownloadProgress>>>({});
   const [liveStates, setLiveStates] = useState<Readonly<Record<string, ModelState>>>({});
+  const [failures, setFailures] = useState<Readonly<Record<string, string>>>({});
 
   useTauriEvent(events.modelDownloadProgress, (payload) => {
     setProgress((current) => ({ ...current, [payload.progress.model_id]: payload.progress }));
@@ -73,7 +79,11 @@ export function ModelManager() {
   const download = useCallback(
     (modelId: string) => {
       forgetState(modelId);
-      void unwrapCommand(() => commands.downloadModel({ model_id: modelId })).then(models.reload);
+      setFailures(({ [modelId]: _cleared, ...rest }) => rest);
+      void unwrapCommand(() => commands.downloadModel({ model_id: modelId })).then((result) => {
+        if (result.status === "error") setFailures((current) => ({ ...current, [modelId]: result.error.message }));
+        models.reload();
+      });
     },
     [forgetState, models.reload],
   );
@@ -102,7 +112,11 @@ export function ModelManager() {
         const model: ModelReport = { ...report, state: liveStates[report.descriptor.id] ?? report.state };
         return (
           <li key={model.descriptor.id} className="hairline-b flex items-center gap-4 py-3 last:border-b-0">
-            <ModelSummary model={model} progress={progress[model.descriptor.id]} />
+            <ModelSummary
+              model={model}
+              progress={progress[model.descriptor.id]}
+              failure={failures[model.descriptor.id]}
+            />
             <ModelAction model={model} onDownload={download} onDelete={remove} />
           </li>
         );
@@ -123,7 +137,15 @@ function SlowMacNotice({ realtimeFactor, modelName }: { realtimeFactor: number |
   );
 }
 
-function ModelSummary({ model, progress }: { model: ModelReport; progress: DownloadProgress | undefined }) {
+function ModelSummary({
+  model,
+  progress,
+  failure,
+}: {
+  model: ModelReport;
+  progress: DownloadProgress | undefined;
+  failure: string | undefined;
+}) {
   const { descriptor, state } = model;
   const downloading = state.kind === "DOWNLOADING";
   const received = progress?.received_bytes ?? (downloading ? state.received_bytes : 0);
@@ -151,12 +173,17 @@ function ModelSummary({ model, progress }: { model: ModelReport; progress: Downl
             </>
           }
         />
+      ) : state.kind === "INTERRUPTED" ? (
+        <p className="text-caption tabular-nums text-text-tertiary">
+          {formatBytes(state.received_bytes)} of {formatBytes(state.total_bytes)} · {STATE_LABEL[state.kind]}
+        </p>
       ) : (
         <p className="text-caption tabular-nums text-text-tertiary">
           {formatBytes(descriptor.size_bytes)} · {descriptor.approx_ram_mb} MB memory ·{" "}
           {state.kind === "FAILED" ? state.message : STATE_LABEL[state.kind]}
         </p>
       )}
+      {failure && !downloading ? <p className="text-caption text-danger">{failure}</p> : null}
     </div>
   );
 }
@@ -195,7 +222,7 @@ function ModelAction({
       className="hairline flex shrink-0 items-center gap-2 rounded-input bg-sunken px-3 py-1 text-body text-text-primary transition-colors hover:bg-sunken-strong"
     >
       <Download className="size-4" />
-      {state.kind === "FAILED" ? "Try again" : "Download"}
+      {state.kind === "FAILED" ? "Try again" : state.kind === "INTERRUPTED" ? "Resume" : "Download"}
     </button>
   );
 }

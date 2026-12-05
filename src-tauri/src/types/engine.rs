@@ -193,6 +193,17 @@ pub enum ModelState {
         #[specta(type = TsNumber)]
         total_bytes: u64,
     },
+    /// Part of the file is on disk but no download is running — the app quit
+    /// or the network dropped mid-download. Resumable from `received_bytes`.
+    /// Distinct from Downloading, which the UI treats as busy and so offers no
+    /// button: reporting a stale partial as Downloading left the user staring
+    /// at a progress bar that would never move, with no way to resume.
+    Interrupted {
+        #[specta(type = TsNumber)]
+        received_bytes: u64,
+        #[specta(type = TsNumber)]
+        total_bytes: u64,
+    },
     Verifying,
     /// Downloaded and hash-verified, but the Neural Engine has not compiled it
     /// yet. That compile takes 15-60s once per machine and must never happen on
