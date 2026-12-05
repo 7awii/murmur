@@ -17,6 +17,7 @@ export type {
   HotkeyCapture,
   ToggleSetting,
   SelectSetting,
+  MultiSelectSetting,
   NumberSetting,
   TextSetting,
   HotkeySetting,

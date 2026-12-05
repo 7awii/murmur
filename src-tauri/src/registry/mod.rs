@@ -319,6 +319,25 @@ fn build_capabilities() -> Vec<Capability> {
                     requires_permission: vec![],
                     advanced: false,
                 },
+                /*
+                 * SOURCE OF TRUTH KEYWORDS: my_languages_setting
+                 * Used only while Language is Auto: detection then answers
+                 * from this set alone, once per recording. Empty means any of
+                 * the 99. See adapters/whisper/language.rs.
+                 */
+                SettingDef {
+                    key: text(keys::MY_LANGUAGES),
+                    label: text("My languages"),
+                    description: text("The languages you dictate in. With Language on Auto, Murmur only ever picks one of these, once per recording. Leave empty to allow any."),
+                    section: SettingSection::Transcription,
+                    kind: SettingKind::DynamicMultiChoice {
+                        source: ChoiceSource::Languages,
+                    },
+                    default: SettingValue::Choices(Vec::new()),
+                    requires_engine: vec![EngineFeature::LanguageAutoDetect],
+                    requires_permission: vec![],
+                    advanced: false,
+                },
             ],
         },
         Capability {
@@ -693,6 +712,7 @@ mod tests {
             keys::AUDIO_FEEDBACK,
             keys::TRANSCRIPTION_MODEL,
             keys::LANGUAGE,
+            keys::MY_LANGUAGES,
             keys::FINALIZE_TIMEOUT_MS,
             keys::AUTO_PASTE,
             keys::RESTORE_CLIPBOARD,

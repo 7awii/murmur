@@ -1,6 +1,7 @@
 /**
- * SOURCE OF TRUTH KEYWORDS: ToggleControl, SelectControl, NumberControl,
- *   TextControl, HotkeyControl, CONTROL_CLASS, formatHotkey, MODIFIER_GLYPH
+ * SOURCE OF TRUTH KEYWORDS: ToggleControl, SelectControl, MultiSelectControl,
+ *   NumberControl, TextControl, HotkeyControl, CONTROL_CLASS, formatHotkey,
+ *   MODIFIER_GLYPH
  * WHAT:  One control per SettingKind, each taking its own slice of the union.
  * WHY:   Split out of SettingControl.tsx so that file stays a row layout plus a
  *        switch, and a new kind is one function here rather than another arm of
@@ -15,9 +16,11 @@ import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { isModifierCode } from "@/lib/hotkey";
 import { Keycap } from "@/components/global/keycap";
+import { X } from "lucide-react";
 import type {
   HotkeyCapture,
   HotkeySetting,
+  MultiSelectSetting,
   NumberSetting,
   SelectSetting,
   TextSetting,
@@ -69,6 +72,52 @@ export function SelectControl({ setting }: { setting: SelectSetting }) {
         </option>
       ))}
     </select>
+  );
+}
+
+/**
+ * WHAT:  The chosen values as removable chips, plus a select that adds one.
+ * WHY:   A list of 99 checkboxes for "My languages" would bury the two that
+ *        matter. Chips show the choice at a glance; the select reuses the
+ *        native list, so typing to search works for free.
+ */
+export function MultiSelectControl({ setting }: { setting: MultiSelectSetting }) {
+  const labelOf = (value: string) => setting.options.find((option) => option.value === value)?.label ?? value;
+  const remaining = setting.options.filter((option) => !setting.value.includes(option.value));
+
+  return (
+    <span className="flex max-w-80 flex-wrap items-center justify-end gap-2">
+      {setting.value.map((value) => (
+        <span key={value} className="hairline flex h-8 items-center gap-1 rounded-pill bg-sunken pl-3 pr-1 text-body">
+          {labelOf(value)}
+          <button
+            type="button"
+            aria-label={`Remove ${labelOf(value)}`}
+            disabled={setting.disabled}
+            onClick={() => setting.onChange(setting.value.filter((kept) => kept !== value))}
+            className="rounded-pill p-1 text-text-secondary transition-colors hover:bg-sunken-strong hover:text-text-primary"
+          >
+            <X className="size-3" />
+          </button>
+        </span>
+      ))}
+      <select
+        id={setting.id}
+        value=""
+        disabled={setting.disabled || remaining.length === 0}
+        onChange={(event) => {
+          if (event.target.value) setting.onChange([...setting.value, event.target.value]);
+        }}
+        className={cn(CONTROL_CLASS, "max-w-44")}
+      >
+        <option value="">{setting.placeholder ?? "Add…"}</option>
+        {remaining.map((option) => (
+          <option key={option.value} value={option.value} title={option.description} disabled={option.disabled}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </span>
   );
 }
 

@@ -915,7 +915,9 @@ export type SettingDef = {
  */
 export type SettingKind = { kind: "TOGGLE" } | { kind: "TEXT"; placeholder: string | null; max_len: number | null } | { kind: "NUMBER"; min: number | null; max: number | null; step: number | null; unit: string | null } | { kind: "CHOICE"; options: SettingChoice[] } | 
 /**  A choice whose options are only knowable at runtime. */
-{ kind: "DYNAMIC_CHOICE"; source: ChoiceSource } | { kind: "HOTKEY" };
+{ kind: "DYNAMIC_CHOICE"; source: ChoiceSource } | 
+/**  Several values from a runtime option list — "My languages". */
+{ kind: "DYNAMIC_MULTI_CHOICE"; source: ChoiceSource } | { kind: "HOTKEY" };
 
 /**
  * 
@@ -941,7 +943,9 @@ export type SettingSection = "RECORDING" | "TRANSCRIPTION" | "OUTPUT" | "VOCABUL
  *  *        SettingDef before a write is accepted.
  *  
  */
-export type SettingValue = { type: "BOOL"; value: boolean } | { type: "NUMBER"; value: number | null } | { type: "TEXT"; value: string } | { type: "CHOICE"; value: string } | { type: "HOTKEY"; value: HotkeyBinding };
+export type SettingValue = { type: "BOOL"; value: boolean } | { type: "NUMBER"; value: number | null } | { type: "TEXT"; value: string } | { type: "CHOICE"; value: string } | 
+/**  The values picked in a DynamicMultiChoice, in the order chosen. */
+{ type: "CHOICES"; value: string[] } | { type: "HOTKEY"; value: HotkeyBinding };
 
 export type SettingsChanged = {
 	/**  The setting that changed, or None when many changed at once. */
