@@ -139,8 +139,14 @@ jobs:
               echo "$name is configured"
             fi
           done
+          # No Developer ID: sign AD-HOC ("-") rather than not at all. An
+          # unsigned bundle fails the verify step below, carries no
+          # entitlements (so no microphone), and is not even launchable as a
+          # universal app on Apple Silicon. Ad-hoc still makes macOS warn on
+          # first open; the Developer ID secrets are what remove that.
           if [ -z "${APPLE_SIGNING_IDENTITY}" ]; then
-            echo "::warning::No Apple Developer ID configured — this build is UNSIGNED." \
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+            echo "::warning::No Apple Developer ID configured — this build is AD-HOC signed." \
                  "macOS will warn on first open until the certificate secrets are added."
           fi
 
