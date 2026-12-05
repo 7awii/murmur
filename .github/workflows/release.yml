@@ -46,10 +46,10 @@ concurrency:
 
 jobs:
   macos:
-    # macOS 14+ runners are Apple silicon. Both halves of the universal binary
+    # macOS 15 runners are Apple silicon (the macos-14 image was retired). Both halves of the universal binary
     # are cross-compiled from here, which is why the x86_64 target is added
     # explicitly below.
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 90
 
     steps:
@@ -139,8 +139,14 @@ jobs:
               echo "$name is configured"
             fi
           done
+          # No Developer ID: sign AD-HOC ("-") rather than not at all. An
+          # unsigned bundle fails the verify step below, carries no
+          # entitlements (so no microphone), and is not even launchable as a
+          # universal app on Apple Silicon. Ad-hoc still makes macOS warn on
+          # first open; the Developer ID secrets are what remove that.
           if [ -z "${APPLE_SIGNING_IDENTITY}" ]; then
-            echo "::warning::No Apple Developer ID configured — this build is UNSIGNED." \
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+            echo "::warning::No Apple Developer ID configured — this build is AD-HOC signed." \
                  "macOS will warn on first open until the certificate secrets are added."
           fi
 

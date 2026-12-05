@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Murmur",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "com.webprodigies.murmur",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -77,7 +77,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJBOTgyMjc1RjE3RUVENTgKUldSWTdYN3hkU0tZdWxuS1QxWDdvUHIvQzk3dVc3Vm1hNkRvZERWcUJ2NFhxeTBJNWdxWlp2RDgK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJGRkU1NjY1Qjc2NUVGREQKUldUZDcyVzNaVmIrdjgxMDdhRW1TUW1KaUhWRVdKNnBPNSs0YldsdzVZTjBoMHNtazVxQndHSUUK",
       "endpoints": [
         "https://github.com/7awii/murmur/releases/latest/download/latest.json"
       ]

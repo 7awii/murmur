@@ -47,7 +47,7 @@ jobs:
     # macOS because the crate is macOS-only: it links CoreGraphics, AppKit and
     # Carbon, and the adapters do not compile anywhere else. A linux runner
     # would be cheaper and would not build.
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -84,7 +84,7 @@ jobs:
 
   frontend:
     name: Frontend — typecheck and build
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -107,7 +107,7 @@ jobs:
 
   bundle:
     name: Release build
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
