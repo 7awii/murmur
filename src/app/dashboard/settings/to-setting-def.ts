@@ -173,6 +173,21 @@ export function toControlSetting(
       };
     }
 
+    case "DYNAMIC_MULTI_CHOICE": {
+      // Auto-detect is an option of the single Language picker, not a
+      // language; it has no meaning in a list of languages someone speaks.
+      const options = dynamic[def.kind.source].filter((option) => option.value !== "auto");
+      return {
+        ...base,
+        kind: "multiselect",
+        value: value.type === "CHOICES" ? value.value : [],
+        options,
+        placeholder: "Add a language…",
+        disabled: base.disabled || options.length === 0,
+        onChange: (next) => onChange({ type: "CHOICES", value: next }),
+      };
+    }
+
     case "HOTKEY":
       return {
         ...base,

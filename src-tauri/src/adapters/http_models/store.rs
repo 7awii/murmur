@@ -48,6 +48,35 @@ use super::download::{download_resumable, hash_file, resume_offset};
 /// fails while the user is still looking at the screen.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
+/**
+ * SOURCE OF TRUTH KEYWORDS: STALL_TIMEOUT, read_timeout, stalled_download
+ * WHAT:  How long a download may go without receiving a single byte.
+ * WHY:   Only the connect had a timeout. A connection that opened and then
+ *        stopped sending — a sleeping laptop, a dropped Wi-Fi, a CDN that
+ *        accepts a Range request and never answers it — waited forever, while
+ *        holding the model's gate, so even Retry queued behind it. This is an
+ *        idle timeout, not a total one: a slow but moving download of a 574MB
+ *        file must never be cut off for taking long.
+ * WHERE: The reqwest client built in HttpModelStore::new.
+ */
+const STALL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: http_client
+ * WHAT:  The one HTTP client model downloads use, with its timeouts.
+ * WHY:   A function rather than inline in `new` so the stall behaviour is
+ *        tested on the client the app actually ships, with a short `stall` in
+ *        the test in place of STALL_TIMEOUT.
+ * WHERE: HttpModelStore::new; the stall test in this file.
+ */
+fn http_client(stall: Duration) -> AppResult<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(stall)
+        .user_agent(concat!("murmur/", env!("CARGO_PKG_VERSION")))
+        .build()?)
+}
+
 pub struct HttpModelStore {
     paths: AppPaths,
     client: reqwest::Client,
@@ -111,6 +140,26 @@ impl HttpModelStore {
      *        digits — not worth reaping.
      * WHERE: `ensure` and `delete`, the two mutating entry points.
      */
+    /**
+     * SOURCE OF TRUTH KEYWORDS: is_downloading, running_download
+     * WHAT:  Whether `ensure` is running for this model right now.
+     * WHY:   The `.part` file says how many bytes exist, not whether anything is
+     *        still adding to them. The gate is held for the whole of `ensure`
+     *        and released when it ends — success, error or a dropped task — so
+     *        a gate that cannot be taken is the one honest signal that a
+     *        download is alive. Read with `try_lock`, never `lock`: listing
+     *        models must not wait behind a download.
+     * WHERE: state_of.
+     */
+    fn is_downloading(&self, entry: &CatalogEntry) -> bool {
+        let gate = self
+            .in_flight
+            .lock()
+            .get(&ModelId(entry.id.to_string()))
+            .cloned();
+        gate.is_some_and(|gate| gate.try_lock().is_err())
+    }
+
     fn gate_for(&self, id: &ModelId) -> Arc<tokio::sync::Mutex<()>> {
         let mut in_flight = self.in_flight.lock();
         Arc::clone(
@@ -129,10 +178,7 @@ impl HttpModelStore {
      * WHERE: adapters/mod.rs::build_model_store.
      */
     pub fn new(paths: AppPaths, events: Arc<dyn EventSink>) -> AppResult<Self> {
-        let client = reqwest::Client::builder()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .user_agent(concat!("murmur/", env!("CARGO_PKG_VERSION")))
-            .build()?;
+        let client = http_client(STALL_TIMEOUT)?;
 
         Ok(Self {
             paths,
@@ -318,6 +364,7 @@ impl HttpModelStore {
             installed,
             entry.size_bytes,
             received,
+            self.is_downloading(entry),
         );
 
         // The port's contract: a path is handed out only once the hash has
@@ -446,6 +493,7 @@ fn state_from_evidence(
     installed_len: Option<u64>,
     expected_len: u64,
     part_received: u64,
+    download_running: bool,
 ) -> ModelState {
     let damaged = || ModelState::Failed {
         message: "This model file is damaged or incomplete. Download it again.".to_string(),
@@ -469,8 +517,16 @@ fn state_from_evidence(
         };
     }
 
-    if part_received > 0 {
+    // Bytes on disk mean progress only while something is still adding to
+    // them; otherwise they are a download that stopped, offered for resuming.
+    if download_running {
         return ModelState::Downloading {
+            received_bytes: part_received,
+            total_bytes: expected_len,
+        };
+    }
+    if part_received > 0 {
+        return ModelState::Interrupted {
             received_bytes: part_received,
             total_bytes: expected_len,
         };
@@ -697,13 +753,13 @@ mod tests {
 
         // Exactly the right size, and still not a guarantee.
         assert!(matches!(
-            state_from_evidence(None, Some(SIZE), SIZE, 0),
+            state_from_evidence(None, Some(SIZE), SIZE, 0, false),
             ModelState::Verifying
         ));
 
         // A size mismatch DISPROVES it, so that one is definitive.
         assert!(matches!(
-            state_from_evidence(None, Some(SIZE - 1), SIZE, 0),
+            state_from_evidence(None, Some(SIZE - 1), SIZE, 0, false),
             ModelState::Failed { .. }
         ));
     }
@@ -714,7 +770,7 @@ mod tests {
 
         // Verified: Ready even though nothing else changed.
         assert!(matches!(
-            state_from_evidence(Some(true), Some(SIZE), SIZE, 0),
+            state_from_evidence(Some(true), Some(SIZE), SIZE, 0, false),
             ModelState::Ready
         ));
 
@@ -722,7 +778,7 @@ mod tests {
         // negative this would report Verifying forever, with nothing left to
         // verify it — see the module WHY.
         assert!(matches!(
-            state_from_evidence(Some(false), Some(SIZE), SIZE, 0),
+            state_from_evidence(Some(false), Some(SIZE), SIZE, 0, false),
             ModelState::Failed { .. }
         ));
     }
@@ -732,21 +788,28 @@ mod tests {
         const SIZE: u64 = 574_041_195;
 
         assert!(matches!(
-            state_from_evidence(None, None, SIZE, 1_000),
+            state_from_evidence(None, None, SIZE, 1_000, true),
             ModelState::Downloading {
                 received_bytes: 1_000,
                 total_bytes: SIZE,
             }
         ));
         assert!(matches!(
-            state_from_evidence(None, None, SIZE, 0),
+            state_from_evidence(None, None, SIZE, 1_000, false),
+            ModelState::Interrupted {
+                received_bytes: 1_000,
+                total_bytes: SIZE,
+            }
+        ));
+        assert!(matches!(
+            state_from_evidence(None, None, SIZE, 0, false),
             ModelState::NotDownloaded
         ));
 
         // An installed file wins over a leftover `.part`: resuming on top of a
         // model that is already there would download 574MB for nothing.
         assert!(matches!(
-            state_from_evidence(None, Some(SIZE), SIZE, 1_000),
+            state_from_evidence(None, Some(SIZE), SIZE, 1_000, false),
             ModelState::Verifying
         ));
     }
@@ -905,5 +968,113 @@ mod tests {
         assert_eq!(strip_quantisation_suffix("large-v3-turbo"), "large-v3-turbo");
         assert_eq!(strip_quantisation_suffix("base-english"), "base-english");
         assert_eq!(strip_quantisation_suffix("tiny"), "tiny");
+    }
+
+    /// A store over a throwaway directory, so these tests never touch the
+    /// user's real models.
+    fn temp_store(name: &str) -> (HttpModelStore, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("murmur-store-{name}-{}", std::process::id()));
+        let models_dir = root.join("models");
+        std::fs::create_dir_all(&models_dir).expect("temp models dir");
+        let paths = AppPaths {
+            data_dir: root.clone(),
+            models_dir,
+            bundled_models_dir: None,
+            logs_dir: root.join("logs"),
+            audio_dir: root.join("audio"),
+            db_path: root.join("murmur.db"),
+        };
+        let store =
+            HttpModelStore::new(paths, Arc::new(crate::ports::NullEventSink)).expect("store");
+        (store, root)
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: stale_part_is_not_downloading
+     * WHAT:  A `.part` left behind with no download running reports as
+     *        interrupted, and only a running download reports Downloading.
+     * WHY:   The regression: a partial file from weeks earlier was shown as
+     *        "Downloading 30.6 MB of 181 MB" forever. The UI treats Downloading
+     *        as busy and hides the button, so there was no way to resume it.
+     */
+    #[tokio::test]
+    async fn a_stale_partial_download_is_not_reported_as_downloading() {
+        let (store, root) = temp_store("stale-part");
+        let id = ModelId(super::super::catalog::SMALL_MODEL_ID.to_string());
+        let entry = store.entry(&id).expect("small is in the catalog");
+        std::fs::write(store.part_file(entry), vec![0_u8; 1_000]).expect("write part");
+
+        let idle = store.status(&id).await.expect("status").state;
+        assert!(
+            matches!(
+                idle,
+                ModelState::Interrupted {
+                    received_bytes: 1_000,
+                    ..
+                }
+            ),
+            "a .part with no download running was reported as {idle:?}, not interrupted"
+        );
+
+        // While a download holds the model's gate, it IS downloading.
+        let gate = store.gate_for(&id);
+        let _running = gate.lock().await;
+        let busy = store.status(&id).await.expect("status").state;
+        assert!(
+            matches!(
+                busy,
+                ModelState::Downloading {
+                    received_bytes: 1_000,
+                    ..
+                }
+            ),
+            "a running download must report its progress: {busy:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: a_stalled_download_times_out
+     * WHAT:  A server that starts a download and then goes silent makes the
+     *        download fail, instead of hanging forever.
+     * WHY:   With only a connect timeout, a stalled stream held the model's
+     *        gate indefinitely; the user saw a frozen progress bar and Retry
+     *        queued behind the hung download.
+     */
+    #[tokio::test]
+    async fn a_stalled_download_times_out_instead_of_hanging() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let url = format!("http://{}/model.bin", listener.local_addr().expect("addr"));
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0_u8; 1024];
+                let _ = socket.read(&mut request).await;
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n0123456789")
+                    .await;
+                // Then nothing, holding the connection open.
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+        });
+
+        let client = http_client(Duration::from_millis(300)).expect("client");
+        let part = std::env::temp_dir().join(format!("murmur-stall-{}.part", std::process::id()));
+        let _ = std::fs::remove_file(&part);
+        let noop = |_: u64, _: u64, _: u64| {};
+
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(5),
+            super::super::download::download_resumable(&client, &url, &part, 1_000, &noop),
+        )
+        .await;
+        let _ = std::fs::remove_file(&part);
+
+        let result = outcome.expect("a stalled download hung instead of timing out");
+        assert!(result.is_err(), "a stalled download must surface an error");
     }
 }

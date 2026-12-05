@@ -38,8 +38,17 @@ export function ModelStep({ model, onChanged }: ModelStepProps) {
     setStage({ message: payload.message, fraction: payload.fraction });
   });
 
+  const [failure, setFailure] = useState<string | null>(null);
+
+  // Progress is dropped when the command ends either way: kept after a failure,
+  // it pinned this step on a progress bar that would never move again.
   const start = useCallback(() => {
-    void unwrapCommand(() => commands.downloadModel({ model_id: model.descriptor.id })).then(onChanged);
+    setFailure(null);
+    void unwrapCommand(() => commands.downloadModel({ model_id: model.descriptor.id })).then((result) => {
+      setProgress(null);
+      if (result.status === "error") setFailure(result.error.message);
+      onChanged();
+    });
   }, [model.descriptor.id, onChanged]);
 
   const { descriptor, state } = model;
@@ -94,14 +103,21 @@ export function ModelStep({ model, onChanged }: ModelStepProps) {
         {descriptor.description} {formatBytes(descriptor.size_bytes)} to download, about{" "}
         {descriptor.approx_ram_mb} MB of memory while running.
       </p>
-      {state.kind === "FAILED" ? <p className="text-body text-danger">{state.message}</p> : null}
+      {state.kind === "INTERRUPTED" ? (
+        <p className="text-body text-text-secondary">
+          Stopped at {formatBytes(state.received_bytes)} of {formatBytes(state.total_bytes)}. Resume picks up from there.
+        </p>
+      ) : null}
+      {failure ?? (state.kind === "FAILED" ? state.message : null) ? (
+        <p className="text-body text-danger">{failure ?? (state.kind === "FAILED" ? state.message : "")}</p>
+      ) : null}
       <button
         type="button"
         onClick={start}
         className="hairline flex h-8 w-fit items-center gap-2 rounded-input bg-sunken px-3 text-body text-text-primary transition-colors hover:bg-sunken-strong"
       >
         <Download className="size-4" />
-        {state.kind === "FAILED" ? "Try again" : "Download"}
+        {state.kind === "FAILED" ? "Try again" : state.kind === "INTERRUPTED" ? "Resume" : "Download"}
       </button>
     </div>
   );

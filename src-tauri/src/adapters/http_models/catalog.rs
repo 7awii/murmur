@@ -19,10 +19,36 @@ use crate::types::{ModelDescriptor, ModelId};
 /// Every file below is resolved against this. whisper.cpp's own repository.
 pub const HF_BASE_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
 
-/// The model the app installs unless the user chooses otherwise.
-pub const DEFAULT_MODEL_ID: &str = "large-v3-turbo-q5_0";
-/// Offered when the default will not fit comfortably in RAM.
-pub const FALLBACK_MODEL_ID: &str = "small-q5_1";
+/// Full accuracy; the right model wherever decoding is fast.
+pub const LARGE_MODEL_ID: &str = "large-v3-turbo-q5_0";
+/// A third of the size; the right model where decoding is slow.
+pub const SMALL_MODEL_ID: &str = "small-q5_1";
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: DEFAULT_MODEL_ID, FALLBACK_MODEL_ID,
+ *   default_model_per_arch, intel_small_model
+ * WHAT:  The model the app installs unless the user chooses otherwise, and the
+ *        other one, per CPU architecture.
+ * WHY:   Apple Silicon decodes the large model at ~35x realtime on Metal. An
+ *        Intel Mac decodes on the CPU (Metal returns empty text there) at well
+ *        under 1x, so the large model makes every dictation arrive late or be
+ *        cut off by the finalize timeout. The small model is the honest default
+ *        there. This is the ONE place the default is decided: the registry's
+ *        setting default, bootstrap and the session settings all derive it.
+ * WHERE: Read by registry::TRANSCRIPTION_MODEL, the catalog's `is_default`, and
+ *        bootstrap's model choice.
+ */
+pub const DEFAULT_MODEL_ID: &str = if cfg!(target_arch = "x86_64") {
+    SMALL_MODEL_ID
+} else {
+    LARGE_MODEL_ID
+};
+/// Whichever of the two is not the default on this architecture.
+pub const FALLBACK_MODEL_ID: &str = if cfg!(target_arch = "x86_64") {
+    LARGE_MODEL_ID
+} else {
+    SMALL_MODEL_ID
+};
 
 /**
  * SOURCE OF TRUTH KEYWORDS: CatalogEntry
@@ -42,7 +68,7 @@ pub struct CatalogEntry {
     pub sha256: &'static str,
     pub size_bytes: u64,
     pub approx_ram_mb: u64,
-    pub is_default: bool,
+    pub suits_slow_hardware: bool,
 }
 
 impl CatalogEntry {
@@ -55,32 +81,33 @@ impl CatalogEntry {
             sha256: self.sha256.to_string(),
             size_bytes: self.size_bytes,
             approx_ram_mb: self.approx_ram_mb,
-            is_default: self.is_default,
+            is_default: self.id == DEFAULT_MODEL_ID,
+            suits_slow_hardware: self.suits_slow_hardware,
         }
     }
 }
 
-/// The table. Ordered as the model manager should list it: default first.
+/// The table, largest first. `is_default` is derived per architecture, not stored.
 pub const MODEL_CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
-        id: DEFAULT_MODEL_ID,
+        id: LARGE_MODEL_ID,
         display_name: "Large v3 Turbo",
-        description: "The default. Full accuracy across all 99 languages, quantised so it stays fast on Apple silicon.",
+        description: "Full accuracy across all 99 languages, quantised so it stays fast on Apple silicon.",
         file_name: "ggml-large-v3-turbo-q5_0.bin",
         sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
         size_bytes: 574_041_195,
         approx_ram_mb: 1_100,
-        is_default: true,
+        suits_slow_hardware: false,
     },
     CatalogEntry {
-        id: FALLBACK_MODEL_ID,
+        id: SMALL_MODEL_ID,
         display_name: "Small",
-        description: "A third of the size and memory. Noticeably less accurate on accents and on languages other than English.",
+        description: "A third of the size and memory, and fast enough for Intel Macs. Noticeably less accurate on accents and on languages other than English.",
         file_name: "ggml-small-q5_1.bin",
         sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
         size_bytes: 190_085_487,
         approx_ram_mb: 450,
-        is_default: false,
+        suits_slow_hardware: true,
     },
 ];
 
@@ -95,17 +122,35 @@ mod tests {
 
     #[test]
     fn there_is_exactly_one_default() {
-        let defaults = MODEL_CATALOG.iter().filter(|e| e.is_default).count();
+        let defaults = MODEL_CATALOG
+            .iter()
+            .filter(|e| e.descriptor().is_default)
+            .count();
         assert_eq!(defaults, 1);
-        assert!(descriptor_for(&ModelId(DEFAULT_MODEL_ID.into())).is_some_and(|e| e.is_default));
+        assert!(descriptor_for(&ModelId(DEFAULT_MODEL_ID.into()))
+            .is_some_and(|e| e.descriptor().is_default));
     }
 
     #[test]
-    fn the_fallback_is_offered_and_is_smaller() {
-        let default = descriptor_for(&ModelId(DEFAULT_MODEL_ID.into())).expect("default listed");
-        let fallback = descriptor_for(&ModelId(FALLBACK_MODEL_ID.into())).expect("fallback listed");
-        assert!(fallback.size_bytes < default.size_bytes);
-        assert!(fallback.approx_ram_mb < default.approx_ram_mb);
+    fn the_small_model_is_offered_and_is_smaller() {
+        let large = descriptor_for(&ModelId(LARGE_MODEL_ID.into())).expect("large listed");
+        let small = descriptor_for(&ModelId(SMALL_MODEL_ID.into())).expect("small listed");
+        assert!(small.size_bytes < large.size_bytes);
+        assert!(small.approx_ram_mb < large.approx_ram_mb);
+        assert!(small.suits_slow_hardware && !large.suits_slow_hardware);
+    }
+
+    /// Intel Macs decode on the CPU, so the small model is their default;
+    /// Apple Silicon keeps the large one.
+    #[test]
+    fn the_default_follows_the_cpu_architecture() {
+        let expected = if cfg!(target_arch = "x86_64") {
+            SMALL_MODEL_ID
+        } else {
+            LARGE_MODEL_ID
+        };
+        assert_eq!(DEFAULT_MODEL_ID, expected);
+        assert_ne!(DEFAULT_MODEL_ID, FALLBACK_MODEL_ID);
     }
 
     #[test]

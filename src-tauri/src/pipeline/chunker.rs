@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: Chunker, push, close_tail, ChunkDecision,
- *   MIN_CHUNK_MS, MAX_CHUNK_MS, BOUNDARY_SILENCE_MS, OVERLAP_MS
+ *   MIN_CHUNK_MS, MAX_CHUNK_MS, BOUNDARY_SILENCE_MS, OVERLAP_MS, ChunkLimits
  * WHAT:  Accumulates captured audio and closes it into chunks at natural
  *        silence boundaries, with a deliberate overlap between them.
  * WHY:   This file is the reason the latency target is achievable, and the
@@ -31,7 +31,47 @@ use crate::types::{AudioChunk, ChunkKind, TARGET_SAMPLE_RATE};
 const MIN_CHUNK_MS: u64 = 8_000;
 /// Above this we close regardless of silence, so a continuous talker still gets
 /// background decoding rather than one enormous chunk at the end.
-const MAX_CHUNK_MS: u64 = 15_000;
+pub const MAX_CHUNK_MS: u64 = 15_000;
+/**
+ * SOURCE OF TRUTH KEYWORDS: ChunkLimits, slow_hardware_chunks, stop_to_paste
+ * WHAT:  The shortest and longest a chunk may be before it is closed.
+ * WHY:   STANDARD is the module WHY above: long chunks, because each one pays
+ *        a full 30-second encoder pass. On slow hardware that trade inverts.
+ *        An Intel Mac decodes on the CPU, where the engine shrinks every
+ *        chunk's encoder context to its length (see whisper DecodeProfile), so
+ *        a short chunk costs proportionally less rather than the same. And
+ *        everything still undecoded when the key is released is decoded AFTER
+ *        it, at under 4x realtime: with 8-15s chunks a 15s dictation could be
+ *        all tail and paste 6.3s after stop. Halving the window keeps at most a
+ *        few seconds outstanding at stop.
+ * WHERE: Chosen per recording by the session actor from the engine's
+ *        `slow_hardware` capability; applied by Chunker::push.
+ */
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChunkLimits {
+    pub min_ms: u64,
+    pub max_ms: u64,
+}
+
+impl ChunkLimits {
+    pub const STANDARD: Self = Self {
+        min_ms: MIN_CHUNK_MS,
+        max_ms: MAX_CHUNK_MS,
+    };
+    pub const SLOW_HARDWARE: Self = Self {
+        min_ms: 4_000,
+        max_ms: 8_000,
+    };
+
+    pub fn for_hardware(slow_hardware: bool) -> Self {
+        if slow_hardware {
+            Self::SLOW_HARDWARE
+        } else {
+            Self::STANDARD
+        }
+    }
+}
+
 /// Silence long enough to be a natural break rather than a breath.
 const BOUNDARY_SILENCE_MS: u64 = 350;
 /// Carried into the next chunk so a word across the seam survives.
@@ -65,6 +105,7 @@ pub struct Chunker {
      * path is broken and the user must be told.
      */
     peak_amplitude: f32,
+    limits: ChunkLimits,
 }
 
 impl Chunker {
@@ -75,7 +116,17 @@ impl Chunker {
             chunk_start_samples: 0,
             total_samples: 0,
             peak_amplitude: 0.0,
+            limits: ChunkLimits::STANDARD,
         }
+    }
+
+    /// Sets the chunk window for the recording about to start.
+    pub fn set_limits(&mut self, limits: ChunkLimits) {
+        self.limits = limits;
+    }
+
+    pub fn limits(&self) -> ChunkLimits {
+        self.limits
     }
 
     /**
@@ -103,8 +154,8 @@ impl Chunker {
         let buffered_ms = samples_to_ms(self.buffer.len());
 
         let at_silence_boundary =
-            buffered_ms >= MIN_CHUNK_MS && self.detector.silence_ms() >= BOUNDARY_SILENCE_MS;
-        let at_hard_limit = buffered_ms >= MAX_CHUNK_MS;
+            buffered_ms >= self.limits.min_ms && self.detector.silence_ms() >= BOUNDARY_SILENCE_MS;
+        let at_hard_limit = buffered_ms >= self.limits.max_ms;
 
         if !at_silence_boundary && !at_hard_limit {
             return None;
@@ -466,5 +517,27 @@ mod tests {
         // an inverted range.
         let (min, max) = (MIN_CHUNK_MS, MAX_CHUNK_MS);
         assert!(min < max, "the chunk window must not be inverted");
+    }
+
+    /// On slow hardware a continuous talker's chunks close at half the length,
+    /// so less is left to decode after the key is released.
+    #[test]
+    fn slow_hardware_closes_chunks_at_half_the_length() {
+        let mut chunker = Chunker::new();
+        chunker.set_limits(ChunkLimits::for_hardware(true));
+        let mut closed = None;
+        for _ in 0..20 {
+            if let Some(chunk) = chunker.push(&speech!(1_000)) {
+                closed = Some(chunk);
+                break;
+            }
+        }
+        let chunk = closed.expect("a chunk must close at the slow-hardware limit");
+        assert!(
+            chunk.duration_ms() <= ChunkLimits::SLOW_HARDWARE.max_ms,
+            "chunk was {}ms, over the slow-hardware maximum",
+            chunk.duration_ms()
+        );
+        assert_eq!(ChunkLimits::for_hardware(false), ChunkLimits::STANDARD);
     }
 }

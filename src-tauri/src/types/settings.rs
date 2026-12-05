@@ -40,6 +40,10 @@ pub enum SettingKind {
     DynamicChoice {
         source: ChoiceSource,
     },
+    /// Several values from a runtime option list — "My languages".
+    DynamicMultiChoice {
+        source: ChoiceSource,
+    },
     Hotkey,
 }
 
@@ -88,6 +92,8 @@ pub enum SettingValue {
     Number(f64),
     Text(String),
     Choice(String),
+    /// The values picked in a DynamicMultiChoice, in the order chosen.
+    Choices(Vec<String>),
     Hotkey(HotkeyBinding),
 }
 
@@ -108,6 +114,10 @@ impl SettingValue {
                 | (
                     SettingValue::Choice(_),
                     SettingKind::Choice { .. } | SettingKind::DynamicChoice { .. }
+                )
+                | (
+                    SettingValue::Choices(_),
+                    SettingKind::DynamicMultiChoice { .. }
                 )
                 | (SettingValue::Hotkey(_), SettingKind::Hotkey)
         )

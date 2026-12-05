@@ -47,7 +47,22 @@ impl std::fmt::Display for LanguageCode {
 pub enum LanguageHint {
     #[default]
     Auto,
-    Pinned { language: LanguageCode },
+    Pinned {
+        language: LanguageCode,
+    },
+    /// Detect, but only ever answer with one of these — the user's own
+    /// languages. Whisper scores all 99; a bilingual Arabic/English speaker
+    /// should never be told they spoke Persian or Urdu.
+    AutoAmong {
+        languages: Vec<LanguageCode>,
+    },
+}
+
+impl LanguageHint {
+    /// True when the engine still has to work out the language itself.
+    pub fn detects(&self) -> bool {
+        !matches!(self, Self::Pinned { .. })
+    }
 }
 
 
