@@ -25,11 +25,14 @@ pub struct ModelReport {
     pub state: ModelState,
     /// Absolute path, present only once the file is hash-verified.
     pub path: Option<String>,
+    /// The model to suggest on THIS machine. See ModelDescriptor::is_recommended.
+    pub recommended: bool,
 }
 
-impl From<ModelStatus> for ModelReport {
-    fn from(status: ModelStatus) -> Self {
+impl ModelReport {
+    fn new(status: ModelStatus, slow_hardware: bool) -> Self {
         Self {
+            recommended: status.descriptor.is_recommended(slow_hardware),
             descriptor: status.descriptor,
             state: status.state,
             path: status.path.map(|p| p.to_string_lossy().into_owned()),
@@ -43,13 +46,14 @@ const LIST: CommandSpec = CommandSpec::new("list_models", CapabilityKey::Models)
 #[specta::specta]
 pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelReport>, AppError> {
     execute(&state, LIST, (), |ctx, ()| async move {
+        let slow_hardware = ctx.ports().engine.capabilities().slow_hardware;
         Ok(ctx
             .ports()
             .models
             .list()
             .await?
             .into_iter()
-            .map(ModelReport::from)
+            .map(|status| ModelReport::new(status, slow_hardware))
             .collect())
     })
     .await
@@ -78,7 +82,9 @@ pub async fn get_model_status(
     input: ModelIdInput,
 ) -> Result<ModelReport, AppError> {
     execute(&state, STATUS, input, |ctx, input| async move {
-        Ok(ctx.ports().models.status(&input.model_id).await?.into())
+        let slow_hardware = ctx.ports().engine.capabilities().slow_hardware;
+        let status = ctx.ports().models.status(&input.model_id).await?;
+        Ok(ModelReport::new(status, slow_hardware))
     })
     .await
 }

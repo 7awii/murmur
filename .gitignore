@@ -36,5 +36,7 @@ src-tauri/target/
 # never committed. See adapters/http_models.
 *.bin
 
-# The bundled model. 547MB, downloaded by the build, never committed.
-src-tauri/resources/models/
+# The bundled model weights. 547MB, never committed. The folder itself is
+# tracked (it holds a README) so the bundle's resource glob always matches.
+src-tauri/resources/models/*
+!src-tauri/resources/models/README.md

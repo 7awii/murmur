@@ -32,7 +32,7 @@ use crate::types::{
 
 use super::benchmark::measure_realtime_factor;
 use super::coreml::coreml_encoder_path;
-use super::hallucination::{is_digital_silence, is_hallucination, rms_dbfs};
+use super::hallucination::{is_digital_silence, is_hallucination, is_repetition_loop, rms_dbfs};
 use super::params::{build_full_params, decode_thread_count, language_code, DecodeProfile};
 use super::prompt::{fit_prompt, PROMPT_TOKEN_BUDGET, TOKENIZE_CAPACITY};
 use super::state_pool::StatePool;
@@ -185,6 +185,7 @@ impl TranscriptionEngine for WhisperEngine {
             ],
             // 0.0 until prepare() has measured it on this machine.
             realtime_factor: *self.measured_factor.read(),
+            slow_hardware: crate::types::is_slow_hardware(*self.measured_factor.read()),
             requires_download: true,
             runs_offline: true,
         }
@@ -378,6 +379,14 @@ impl TranscriptionEngine for WhisperEngine {
                 level_dbfs,
             ) {
                 tracing::debug!(%text, no_speech, level_dbfs, "segment dropped as hallucination");
+                continue;
+            }
+
+            let previous = segments
+                .last()
+                .map(|kept: &TranscriptSegment| kept.text.as_str());
+            if is_repetition_loop(previous, &text) {
+                tracing::debug!(%text, "segment dropped as a decoder repetition loop");
                 continue;
             }
 

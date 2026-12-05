@@ -79,7 +79,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJBOTgyMjc1RjE3RUVENTgKUldSWTdYN3hkU0tZdWxuS1QxWDdvUHIvQzk3dVc3Vm1hNkRvZERWcUJ2NFhxeTBJNWdxWlp2RDgK",
       "endpoints": [
-        "https://github.com/webprodigies/murmur/releases/latest/download/latest.json"
+        "https://github.com/7awii/murmur/releases/latest/download/latest.json"
       ]
     }
   },
@@ -105,7 +105,7 @@
       "entitlements": "entitlements.plist"
     },
     "resources": [
-      "resources/models/*.bin"
+      "resources/models/*"
     ]
   }
 }

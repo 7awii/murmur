@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: is_hallucination, normalise_for_match,
- *   is_digital_silence, SILENCE_PEAK_FLOOR, LIKELY_SILENCE_NO_SPEECH_PROB,
+ *   is_repetition_loop, is_digital_silence, SILENCE_PEAK_FLOOR, LIKELY_SILENCE_NO_SPEECH_PROB,
  *   LIKELY_SILENCE_RMS_DBFS, rms_dbfs
  * WHAT:  The two guards that stand between a silent buffer and the words
  *        "Thanks for watching!" appearing in the user's document.
@@ -98,6 +98,33 @@ pub fn normalise_for_match(text: &str) -> String {
         // Punctuation and symbols are dropped without breaking the word.
     }
     out
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: is_repetition_loop, MIN_LOOP_WORDS,
+ *   repeated_segment, decoder_loop
+ * WHAT:  True when a segment repeats, word for word, the segment kept just
+ *        before it in the same decode.
+ * WHY:   Whisper's decoder can loop, re-emitting the sentence it just wrote
+ *        until it runs out of tokens. With timestamps on (docs/03 §2.2) it
+ *        stops on Apple Silicon, but on an Intel Mac's CPU the reduced-context
+ *        tail still looped: "The quick brown fox jumps over the lazy dog." came
+ *        back as fifteen identical segments, and the assembler — which only
+ *        de-duplicates a few words at a chunk seam — would have pasted all
+ *        fifteen. A whole sentence said twice in a row inside one fragment is
+ *        rare; a loop is not. Short segments are exempt, because "Yes. Yes."
+ *        is something people really say.
+ * WHERE: adapters/whisper/engine.rs, for every segment after the first.
+ */
+const MIN_LOOP_WORDS: usize = 3;
+
+pub fn is_repetition_loop(previous: Option<&str>, text: &str) -> bool {
+    let Some(previous) = previous else {
+        return false;
+    };
+    let normalised = normalise_for_match(text);
+    normalised.split_whitespace().count() >= MIN_LOOP_WORDS
+        && normalised == normalise_for_match(previous)
 }
 
 /**
@@ -289,5 +316,27 @@ mod level_tests {
             .collect();
         assert!(rms_dbfs(&loud).abs() < 0.01);
         assert!(rms_dbfs(&loud) > LIKELY_SILENCE_RMS_DBFS);
+    }
+
+    #[test]
+    fn a_looping_sentence_is_dropped_after_its_first_occurrence() {
+        let sentence = "The quick brown fox jumps over the lazy dog.";
+        assert!(!is_repetition_loop(None, sentence));
+        assert!(is_repetition_loop(Some(sentence), sentence));
+        // Case and punctuation differences are still the same loop.
+        assert!(is_repetition_loop(
+            Some(sentence),
+            "the quick brown fox jumps over the lazy dog"
+        ));
+    }
+
+    #[test]
+    fn short_genuine_repeats_and_new_sentences_are_kept() {
+        assert!(!is_repetition_loop(Some("Yes."), "Yes."));
+        assert!(!is_repetition_loop(Some("No, no."), "No, no."));
+        assert!(!is_repetition_loop(
+            Some("First sentence here."),
+            "Second sentence here."
+        ));
     }
 }

@@ -31,7 +31,7 @@ use crate::types::{AudioChunk, ChunkKind, TARGET_SAMPLE_RATE};
 const MIN_CHUNK_MS: u64 = 8_000;
 /// Above this we close regardless of silence, so a continuous talker still gets
 /// background decoding rather than one enormous chunk at the end.
-const MAX_CHUNK_MS: u64 = 15_000;
+pub const MAX_CHUNK_MS: u64 = 15_000;
 /// Silence long enough to be a natural break rather than a breath.
 const BOUNDARY_SILENCE_MS: u64 = 350;
 /// Carried into the next chunk so a word across the seam survives.
