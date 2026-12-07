@@ -31,50 +31,19 @@
  *        action, and a bar whose whole point is to stay quiet must not carry
  *        the loudest control in the product.
  * WHERE: Rendered once by Dashboard, below PageShell, so it survives route
- *        changes and shows on every page.
+ *        changes and shows on every page. State and install come from
+ *        use-update.ts, shared with Settings' About row.
  */
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { X } from "lucide-react";
-import { commands, events, type AppError } from "@/lib/bindings";
-import { unwrapCommand } from "@/lib/ipc";
-import { useTauriEvent } from "@/lib/use-event";
+import { useUpdate, type UpdateState } from "./use-update";
 
 export function UpdateNotice() {
-  const [version, setVersion] = useState<string | null>(null);
-  const [installing, setInstalling] = useState(false);
-  const [error, setError] = useState<AppError | null>(null);
+  const update = useUpdate();
   const [dismissed, setDismissed] = useState(false);
 
-  // The answer that may already exist from the launch check.
-  useEffect(() => {
-    void unwrapCommand(commands.checkForUpdate).then((result) => {
-      if (result.status === "ok" && result.data.kind === "AVAILABLE") {
-        setVersion(result.data.version);
-      }
-    });
-  }, []);
-
-  // And a check that lands while the dashboard happens to be open.
-  useTauriEvent(events.updateAvailable, (payload) => {
-    setVersion(payload.version);
-    setDismissed(false);
-  });
-
-  if (!version || dismissed) return null;
-
-  const install = () => {
-    setInstalling(true);
-    setError(null);
-    void unwrapCommand(commands.installUpdate).then((result) => {
-      // On success the app is replaced and restarts, so there is no success
-      // state to render — only the failure needs somewhere to go.
-      if (result.status === "error") {
-        setError(result.error);
-        setInstalling(false);
-      }
-    });
-  };
+  if (!update.available || dismissed) return null;
 
   return (
     <div
@@ -82,22 +51,15 @@ export function UpdateNotice() {
       className="hairline-t flex shrink-0 items-center justify-between gap-4 px-[var(--page-padding-x)] py-3"
     >
       <p className="min-w-0 truncate text-label text-text-secondary">
-        {error ? (
-          <span className="text-danger">{error.message}</span>
+        {update.installError ? (
+          <span className="text-danger">{update.installError.message}</span>
         ) : (
-          <>Murmur {version} is ready to install.</>
+          <>Murmur {update.available} is ready to install.</>
         )}
       </p>
 
       <div className="flex shrink-0 items-center gap-1">
-        <button
-          type="button"
-          onClick={install}
-          disabled={installing}
-          className="hairline h-[var(--control-height-sm)] rounded-input bg-sunken px-3 text-label text-text-primary transition-colors hover:bg-sunken-strong disabled:opacity-50"
-        >
-          {installing ? "Installing…" : error ? "Try again" : "Install and restart"}
-        </button>
+        <InstallUpdateButton update={update} />
         <button
           type="button"
           onClick={() => setDismissed(true)}
@@ -108,5 +70,22 @@ export function UpdateNotice() {
         </button>
       </div>
     </div>
+  );
+}
+
+/**
+ * The one install button, so the bar and Settings' About row cannot word or
+ * weight it differently. The restart is in the label — see this file's WHY.
+ */
+export function InstallUpdateButton({ update }: { update: UpdateState }) {
+  return (
+    <button
+      type="button"
+      onClick={update.install}
+      disabled={update.installing}
+      className="hairline h-[var(--control-height-sm)] rounded-input bg-sunken px-3 text-label text-text-primary transition-colors hover:bg-sunken-strong disabled:opacity-50"
+    >
+      {update.installing ? "Installing…" : update.installError ? "Try again" : "Install and restart"}
+    </button>
   );
 }
