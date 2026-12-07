@@ -81,6 +81,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::system::open_privacy_pane,
             commands::system::list_input_devices,
             // Updates
+            commands::updates::get_app_version,
             commands::updates::check_for_update,
             commands::updates::install_update,
         ])
