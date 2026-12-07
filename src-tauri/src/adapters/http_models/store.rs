@@ -359,8 +359,22 @@ impl HttpModelStore {
             .map(|meta| meta.len());
         let received = resume_offset(&self.part_file(entry)).await;
 
+        // A marker left by an earlier hash of this exact file is the same
+        // evidence `ensure` trusts, and reading it is a few bytes, not a hash.
+        // Without this, a model that is not the active one stayed "Verifying"
+        // for the whole launch: nothing hashes it, so no verdict ever arrived.
+        let mut verdict = self.cached_verdict(entry);
+        // Not written into the verdict cache: that cache records hashes that
+        // RAN this process, and listing_models_never_hashes relies on it.
+        if verdict.is_none()
+            && installed == Some(entry.size_bytes)
+            && self.marker_still_describes(entry).await
+        {
+            verdict = Some(true);
+        }
+
         let state = state_from_evidence(
-            self.cached_verdict(entry),
+            verdict,
             installed,
             entry.size_bytes,
             received,
@@ -508,12 +522,15 @@ fn state_from_evidence(
 
     // Installed but not yet hashed. Reported rather than silently
     // re-downloaded, so a genuinely corrupt install is visible instead of
-    // looking like an app that re-downloads a model every launch.
+    // looking like an app that re-downloads a model every launch. Verifying
+    // only while a check holds the gate; otherwise it is waiting to be asked.
     if let Some(len) = installed_len {
-        return if len == expected_len {
+        return if len != expected_len {
+            damaged()
+        } else if download_running {
             ModelState::Verifying
         } else {
-            damaged()
+            ModelState::Unverified
         };
     }
 
@@ -644,6 +661,12 @@ impl ModelStore for HttpModelStore {
      * WHERE: The model manager's "verify" action.
      */
     async fn verify(&self, id: &ModelId) -> AppResult<bool> {
+        // The same gate as `ensure`: hashing a file a download is writing
+        // gives a verdict about bytes that are about to change, and holding it
+        // is what lets the model manager show Verifying while this runs.
+        let gate = self.gate_for(id);
+        let _claimed = gate.lock().await;
+
         let entry = self.entry(id)?;
         self.verified.lock().remove(id);
         // The marker is a cached verdict, and this is the button that exists to
@@ -751,10 +774,15 @@ mod tests {
     fn a_file_that_has_not_been_hashed_is_never_reported_ready() {
         const SIZE: u64 = 574_041_195;
 
-        // Exactly the right size, and still not a guarantee.
+        // Exactly the right size, and still not a guarantee — Verifying while
+        // a check runs, Unverified while none does.
+        assert!(matches!(
+            state_from_evidence(None, Some(SIZE), SIZE, 0, true),
+            ModelState::Verifying
+        ));
         assert!(matches!(
             state_from_evidence(None, Some(SIZE), SIZE, 0, false),
-            ModelState::Verifying
+            ModelState::Unverified
         ));
 
         // A size mismatch DISPROVES it, so that one is definitive.
@@ -810,7 +838,7 @@ mod tests {
         // model that is already there would download 574MB for nothing.
         assert!(matches!(
             state_from_evidence(None, Some(SIZE), SIZE, 1_000, false),
-            ModelState::Verifying
+            ModelState::Unverified
         ));
     }
 
@@ -1076,5 +1104,75 @@ mod tests {
 
         let result = outcome.expect("a stalled download hung instead of timing out");
         assert!(result.is_err(), "a stalled download must surface an error");
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: installed_model_never_stuck_verifying
+     * WHAT:  An installed model that is not the active one reports Ready when
+     *        its verification marker is valid, and is only "Verifying" while a
+     *        check is actually running.
+     * WHY:   The regression: the large model sat on "Verifying" forever on an
+     *        Intel Mac whose engine runs the small one. Nothing hashes a
+     *        non-active model, and the read path ignored the valid marker the
+     *        last hash left, so the state could never change.
+     */
+    #[tokio::test]
+    async fn an_installed_model_is_never_left_verifying_with_nothing_running() {
+        let (store, root) = temp_store("never-stuck");
+        let id = ModelId(super::super::catalog::SMALL_MODEL_ID.to_string());
+        let entry = store.entry(&id).expect("small is in the catalog");
+        // Sparse: the catalog's exact size without writing 190MB.
+        let file = std::fs::File::create(store.model_file(entry)).expect("create");
+        file.set_len(entry.size_bytes).expect("size");
+        drop(file);
+
+        // No marker and no check running: not "Verifying".
+        let unchecked = store.status(&id).await.expect("status").state;
+        assert!(
+            !matches!(unchecked, ModelState::Verifying),
+            "nothing is verifying this model, yet it reports {unchecked:?}"
+        );
+
+        // A marker left by an earlier hash of this very file: Ready.
+        store.write_marker(entry).await;
+        let marked = store.status(&id).await.expect("status").state;
+        assert!(
+            matches!(marked, ModelState::Ready),
+            "a valid marker must read as Ready, got {marked:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A background check shows as Verifying while it holds the gate, and
+    /// ends in a verdict — never back in "Not checked yet".
+    #[tokio::test]
+    async fn verifying_an_unchecked_model_always_ends_in_a_verdict() {
+        let (store, root) = temp_store("background-verify");
+        let id = ModelId(super::super::catalog::SMALL_MODEL_ID.to_string());
+        let entry = store.entry(&id).expect("small is in the catalog");
+        let file = std::fs::File::create(store.model_file(entry)).expect("create");
+        file.set_len(entry.size_bytes).expect("size");
+        drop(file);
+
+        {
+            let gate = store.gate_for(&id);
+            let _checking = gate.lock().await;
+            let during = store.status(&id).await.expect("status").state;
+            assert!(
+                matches!(during, ModelState::Verifying),
+                "a running check must read Verifying: {during:?}"
+            );
+        }
+
+        // Zero bytes cannot match the catalog's digest: a definite Failed.
+        assert!(!store.verify(&id).await.expect("verify"));
+        let after = store.status(&id).await.expect("status").state;
+        assert!(
+            matches!(after, ModelState::Failed { .. }),
+            "verification must end in a verdict: {after:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -321,6 +321,23 @@ impl TranscriptionEngine for WhisperEngine {
         self.inner.read().is_some()
     }
 
+    fn remeasure_speed(&self) -> AppResult<()> {
+        let guard = self.inner.read();
+        let model = guard.as_ref().ok_or_else(Self::not_ready)?;
+        let mut lease = model.states.acquire(&model.context)?;
+        let measurement = measure_realtime_factor(lease.get()?, self.n_threads)?;
+        let mut factor = self.measured_factor.write();
+        let previous = *factor;
+        *factor = previous.max(measurement.factor);
+        tracing::info!(
+            previous,
+            measured = measurement.factor,
+            kept = *factor,
+            "speed re-measured"
+        );
+        Ok(())
+    }
+
     /**
      * WHAT:  Decodes one chunk into segments, already filtered and re-based
      *        onto the session's absolute timeline.

@@ -204,7 +204,13 @@ pub enum ModelState {
         #[specta(type = TsNumber)]
         total_bytes: u64,
     },
+    /// A check of the installed file is running right now.
     Verifying,
+    /// Installed, the right size, and never checked: no hash has run on this
+    /// file and nothing is running one. Offered for verifying rather than
+    /// reported as Verifying, which a model nobody was checking used to show
+    /// forever.
+    Unverified,
     /// Downloaded and hash-verified, but the Neural Engine has not compiled it
     /// yet. That compile takes 15-60s once per machine and must never happen on
     /// the hotkey path.

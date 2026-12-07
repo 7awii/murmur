@@ -74,6 +74,7 @@ fn toggle(
         requires_engine: vec![],
         requires_permission: vec![],
         advanced: false,
+        internal: false,
     }
 }
 
@@ -101,6 +102,7 @@ fn number(
         requires_engine: vec![],
         requires_permission: vec![],
         advanced: false,
+        internal: false,
     }
 }
 
@@ -135,6 +137,7 @@ fn choice(
         requires_engine: vec![],
         requires_permission: vec![],
         advanced: false,
+        internal: false,
     }
 }
 
@@ -156,6 +159,7 @@ fn dynamic_choice(
         requires_engine: vec![],
         requires_permission: vec![],
         advanced: false,
+        internal: false,
     }
 }
 
@@ -167,6 +171,12 @@ fn needs_permission(mut def: SettingDef, permission: OsPermission) -> SettingDef
 
 fn advanced(mut def: SettingDef) -> SettingDef {
     def.advanced = true;
+    def
+}
+
+/// Marks a setting as app state rather than a preference. See SettingDef.
+fn internal(mut def: SettingDef) -> SettingDef {
+    def.internal = true;
     def
 }
 
@@ -223,6 +233,7 @@ fn build_capabilities() -> Vec<Capability> {
                     requires_engine: vec![],
                     requires_permission: vec![],
                     advanced: false,
+                    internal: false,
                 },
                 choice(
                     keys::DICTATION_MODE,
@@ -318,6 +329,7 @@ fn build_capabilities() -> Vec<Capability> {
                     requires_engine: vec![EngineFeature::LanguageAutoDetect],
                     requires_permission: vec![],
                     advanced: false,
+                    internal: false,
                 },
                 /*
                  * SOURCE OF TRUTH KEYWORDS: my_languages_setting
@@ -337,6 +349,7 @@ fn build_capabilities() -> Vec<Capability> {
                     requires_engine: vec![EngineFeature::LanguageAutoDetect],
                     requires_permission: vec![],
                     advanced: false,
+                    internal: false,
                 },
             ],
         },
@@ -556,13 +569,13 @@ fn build_capabilities() -> Vec<Capability> {
             nav: None,
             hotkey: None,
             metrics: vec![],
-            settings: vec![toggle(
+            settings: vec![internal(toggle(
                 keys::ONBOARDING_COMPLETE,
                 "Setup complete",
                 "Whether first-run setup has been finished.",
                 SettingSection::General,
                 false,
-            )],
+            ))],
         },
         Capability {
             key: CapabilityKey::Updates,
@@ -697,6 +710,18 @@ mod tests {
         if let Err(problems) = validate_registry() {
             panic!("registry is invalid:\n  {}", problems.join("\n  "));
         }
+    }
+
+    /// App state never reaches the Settings UI; preferences always do.
+    #[test]
+    fn only_app_state_is_internal() {
+        let internal: Vec<&str> = CAPABILITIES
+            .iter()
+            .flat_map(|capability| capability.settings.iter())
+            .filter(|def| def.internal)
+            .map(|def| def.key.as_str())
+            .collect();
+        assert_eq!(internal, vec![keys::ONBOARDING_COMPLETE]);
     }
 
     #[test]

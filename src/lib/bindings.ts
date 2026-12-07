@@ -585,6 +585,8 @@ export type ModelReport = {
 	path: string | null,
 	/**  The model to suggest on THIS machine. See ModelDescriptor::is_recommended. */
 	recommended: boolean,
+	/**  The model the engine is running right now. See AppState::active_model. */
+	active: boolean,
 };
 
 export type ModelState = { kind: "NOT_DOWNLOADED" } | { kind: "DOWNLOADING"; received_bytes: number; total_bytes: number } | 
@@ -595,7 +597,16 @@ export type ModelState = { kind: "NOT_DOWNLOADED" } | { kind: "DOWNLOADING"; rec
  *  button: reporting a stale partial as Downloading left the user staring
  *  at a progress bar that would never move, with no way to resume.
  */
-{ kind: "INTERRUPTED"; received_bytes: number; total_bytes: number } | { kind: "VERIFYING" } | 
+{ kind: "INTERRUPTED"; received_bytes: number; total_bytes: number } | 
+/**  A check of the installed file is running right now. */
+{ kind: "VERIFYING" } | 
+/**
+ *  Installed, the right size, and never checked: no hash has run on this
+ *  file and nothing is running one. Offered for verifying rather than
+ *  reported as Verifying, which a model nobody was checking used to show
+ *  forever.
+ */
+{ kind: "UNVERIFIED" } | 
 /**
  *  Downloaded and hash-verified, but the Neural Engine has not compiled it
  *  yet. That compile takes 15-60s once per machine and must never happen on
@@ -904,6 +915,16 @@ export type SettingDef = {
 	 *  specific machine, not ones people are expected to browse.
 	 */
 	advanced: boolean,
+	/**
+	 * 
+	 *      * SOURCE OF TRUTH KEYWORDS: internal_setting, never_rendered
+	 *      * App state the app keeps for itself, not a preference: never rendered in
+	 *      * Settings or offered in a per-app profile. "Setup complete" was a
+	 *      * user-facing switch, so a user could flip it — and turning it off sent
+	 *      * them back through onboarding on the next launch for no reason.
+	 *      
+	 */
+	internal: boolean,
 };
 
 /**

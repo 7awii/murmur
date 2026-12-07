@@ -225,6 +225,7 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
         ports.clone(),
         SessionHandle::new(event_tx),
         app.clone(),
+        model_id.clone(),
     );
     app.manage(state.clone());
 
@@ -267,7 +268,7 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
         Arc::clone(&ports.models),
         model_id,
     );
-    show_first_window(app, &db)?;
+    show_first_window(app, &db, &ports, &paths, &state.active_model)?;
     show_dashboard_on_launch(app);
 
     Ok(())
@@ -472,8 +473,69 @@ fn prepare_engine(
                     let _ = &app;
                 }
             }
+
+            verify_unchecked_models(models.as_ref());
+
+            if should_remeasure_speed(cfg!(target_arch = "x86_64"), engine.capabilities().slow_hardware) {
+                // Let the rest of launch finish first; a second busy reading
+                // would prove nothing.
+                std::thread::sleep(std::time::Duration::from_secs(REMEASURE_DELAY_SECS));
+                if let Err(err) = engine.remeasure_speed() {
+                    tracing::warn!(error = %err, "could not re-measure transcription speed");
+                }
+            }
         })
         .ok();
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: verify_unchecked_models, background_verify
+ * WHAT:  Hashes every installed model that has never been checked, in the
+ *        background, so none of them waits on a button.
+ * WHY:   Only the active model is checked by the warm-up. Another installed
+ *        model with no valid marker would otherwise sit on "Not checked yet"
+ *        until someone pressed Verify. `verify` holds the model's gate, so the
+ *        model manager shows Verifying while it runs and flips to Ready or
+ *        Failed on the model_state_changed event when it ends. Never
+ *        downloads: `verify` only hashes what is already there.
+ * WHERE: The engine warm-up thread, after the active model is ready.
+ */
+fn verify_unchecked_models(models: &dyn crate::ports::ModelStore) {
+    let Ok(listed) = tauri::async_runtime::block_on(models.list()) else {
+        return;
+    };
+    for status in listed {
+        if !matches!(status.state, crate::types::ModelState::Unverified) {
+            continue;
+        }
+        let id = status.descriptor.id;
+        match tauri::async_runtime::block_on(models.verify(&id)) {
+            Ok(matches) => tracing::info!(model = id.as_str(), matches, "background verification"),
+            Err(err) => {
+                tracing::warn!(model = id.as_str(), error = %err, "background verification failed")
+            }
+        }
+    }
+}
+
+/// How long after warm-up the speed is measured a second time.
+const REMEASURE_DELAY_SECS: u64 = 30;
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: should_remeasure_speed, one_shot_probe
+ * WHAT:  Whether a second speed probe could change a decision.
+ * WHY:   The startup probe runs while the app is still launching and can read
+ *        several times slow. On an Intel Mac that changes nothing: "slow" is
+ *        set by the architecture, and a low reading only lengthens the
+ *        finalize timeout, which is the safe direction. On Apple Silicon a low
+ *        reading would wrongly mark a fast Mac slow — smaller chunks, a
+ *        recommendation to downgrade — and slow mode scales every chunk, so no
+ *        full-context decode would ever correct it. Only then is it worth a
+ *        second probe.
+ * WHERE: The engine warm-up thread.
+ */
+fn should_remeasure_speed(x86_64: bool, slow_hardware: bool) -> bool {
+    !x86_64 && slow_hardware
 }
 
 /**
@@ -1095,13 +1157,38 @@ pub(crate) fn code_from_name(name: &str) -> Option<Code> {
  *        through setup.
  * WHERE: The last step of setup.
  */
-fn show_first_window(app: &AppHandle, db: &Database) -> AppResult<()> {
-    let complete = matches!(
+fn show_first_window(
+    app: &AppHandle,
+    db: &Database,
+    ports: &Ports,
+    paths: &AppPaths,
+    active_model: &crate::types::ModelId,
+) -> AppResult<()> {
+    let recorded = matches!(
         services::settings::get_setting(db, keys::ONBOARDING_COMPLETE).ok().flatten(),
         Some(SettingValue::Bool(true))
     );
+    let microphone = ports
+        .permissions
+        .check(OsPermission::Microphone)
+        .is_granted();
+    let model_installed = paths.model_file(active_model.as_str()).is_file();
 
-    if complete {
+    // The setting is internal (never a switch in Settings) and also DERIVED:
+    // see setup_complete.
+    if setup_complete(recorded, microphone, model_installed) {
+        if !recorded {
+            // Recorded so the answer no longer depends on this launch's checks.
+            if let Err(err) = services::settings::set_setting(
+                db,
+                keys::ONBOARDING_COMPLETE,
+                &SettingValue::Bool(true),
+                now_ms(),
+            ) {
+                tracing::warn!(error = %err, "could not record that setup is complete");
+            }
+            tracing::info!("setup is complete: microphone granted and a model installed");
+        }
         return Ok(());
     }
 
@@ -1118,6 +1205,20 @@ fn show_first_window(app: &AppHandle, db: &Database) -> AppResult<()> {
         tracing::info!("onboarding opened");
     }
     Ok(())
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: setup_complete, derived_onboarding
+ * WHAT:  Whether first-run setup is done: recorded as done, or everything it
+ *        exists to establish is already true.
+ * WHY:   Setup grants the microphone and installs a model; when both already
+ *        hold, sending someone through it again — or asking them to flip a
+ *        "setup complete" switch — is busywork. Accessibility is deliberately
+ *        not required: without it dictation still works, clipboard-only.
+ * WHERE: show_first_window.
+ */
+fn setup_complete(recorded: bool, microphone_granted: bool, model_installed: bool) -> bool {
+    recorded || (microphone_granted && model_installed)
 }
 
 /**
@@ -1648,6 +1749,45 @@ pub fn place_rail(app: &AppHandle) {
 mod tests {
     use super::*;
 
+    /// Setup counts as done when it was finished, or when what it sets up
+    /// is already in place; never when the microphone or model is missing.
+    #[test]
+    fn setup_is_complete_when_its_requirements_already_hold() {
+        assert!(
+            setup_complete(true, false, false),
+            "a finished setup stays finished"
+        );
+        assert!(
+            setup_complete(false, true, true),
+            "mic granted and a model installed is done"
+        );
+        assert!(
+            !setup_complete(false, false, true),
+            "no microphone: setup still needed"
+        );
+        assert!(
+            !setup_complete(false, true, false),
+            "no model: setup still needed"
+        );
+    }
+
+    /// A second probe only where a calm reading could change a decision.
+    #[test]
+    fn speed_is_remeasured_only_where_a_low_probe_would_mislead() {
+        assert!(
+            should_remeasure_speed(false, true),
+            "Apple Silicon read as slow: re-check"
+        );
+        assert!(
+            !should_remeasure_speed(false, false),
+            "Apple Silicon read as fast: nothing to fix"
+        );
+        assert!(
+            !should_remeasure_speed(true, true),
+            "Intel is slow by architecture, not by the probe"
+        );
+    }
+
     const CATALOG: &[&str] = &["large", "small"];
 
     /// Which model the engine loads, for every combination that matters.
@@ -1716,6 +1856,7 @@ mod tests {
         for state in [
             ModelState::Ready,
             ModelState::Verifying,
+            ModelState::Unverified,
             ModelState::Optimizing,
             ModelState::Failed {
                 message: "a stale verdict on a file that may since have changed".into(),
