@@ -33,6 +33,19 @@ on:
         description: "Existing tag to build (e.g. v0.1.0)"
         required: true
         type: string
+      # GitHub's Apple silicon runners sometimes have no capacity: the v0.2.2
+      # job was cancelled after 15 minutes with "not acquired by Runner".
+      # Both halves of the universal binary are cross-compiled either way, so
+      # an Intel runner builds the same artifact. Dispatch-only: a tag push has
+      # no inputs and always takes the default below.
+      runner:
+        description: "Runner image (macos-15-intel when Apple silicon capacity is short)"
+        required: false
+        default: macos-15
+        type: choice
+        options:
+          - macos-15
+          - macos-15-intel
 
 # The job writes a Release, so it needs write access to repository contents.
 permissions:
@@ -49,7 +62,7 @@ jobs:
     # macOS 15 runners are Apple silicon (the macos-14 image was retired). Both halves of the universal binary
     # are cross-compiled from here, which is why the x86_64 target is added
     # explicitly below.
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 90
 
     steps:
