@@ -117,7 +117,9 @@ export function SettingsView({ registry, section }: SettingsViewProps) {
   }, []);
 
   const allDefs = useMemo(
-    () => registry.capabilities.flatMap((capability) => capability.settings),
+    // Internal settings are app state, not preferences: never a control and
+    // never a per-app override. See SettingDef.internal.
+    () => registry.capabilities.flatMap((capability) => capability.settings).filter((def) => !def.internal),
     [registry],
   );
 
@@ -125,6 +127,7 @@ export function SettingsView({ registry, section }: SettingsViewProps) {
     const map = new Map<SettingSection, RegistrySettingDef[]>();
     for (const capability of registry.capabilities) {
       for (const def of capability.settings) {
+        if (def.internal) continue;
         const bucket = map.get(def.section);
         if (bucket) bucket.push(def);
         else map.set(def.section, [def]);

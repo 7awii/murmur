@@ -24,6 +24,7 @@ export {
 } from "./motion";
 export { useCommand, unwrapCommand, toAppError, type CommandResult, type CommandState } from "./ipc";
 export { useTauriEvent, type TauriEventChannel } from "./use-event";
+export { modelActionLabel } from "./model-actions";
 export {
   formatClock,
   formatCompactDuration,

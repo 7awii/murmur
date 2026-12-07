@@ -42,6 +42,18 @@ pub trait TranscriptionEngine: Send + Sync {
     /// True once `prepare` has completed successfully.
     fn is_ready(&self) -> bool;
 
+    /**
+     * SOURCE OF TRUTH KEYWORDS: remeasure_speed, startup_probe
+     * Measure speed again and keep the better of the two readings. The probe
+     * in `prepare` runs while the app is still launching, and a busy machine
+     * reads slow (0.62x for a model measured at 4.1x idle). Keeping the max
+     * means a second, calmer reading can only correct that, never make it
+     * worse. Blocking; a no-op for engines that do not measure.
+     */
+    fn remeasure_speed(&self) -> AppResult<()> {
+        Ok(())
+    }
+
     /// Decode one chunk. Blocking; call only from the ASR worker thread.
     fn transcribe(
         &self,
