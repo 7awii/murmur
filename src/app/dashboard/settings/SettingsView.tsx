@@ -40,6 +40,7 @@ import { ErrorSurface, ScrollArea, SettingControl, Skeleton } from "@/components
 import type { SettingOption } from "@/components/global";
 import { PermissionNotice } from "./_components/PermissionNotice";
 import { ModelManager } from "./_components/ModelManager";
+import { AboutRow } from "./_components/AboutRow";
 import { DictionaryManager } from "./_components/DictionaryManager";
 import { AppProfiles } from "./_components/AppProfiles";
 import { toControlSetting, type DynamicOptions } from "./to-setting-def";
@@ -195,12 +196,13 @@ export function SettingsView({ registry, section }: SettingsViewProps) {
 }
 
 /** Panels that are not settings but belong inside a section. */
-type SectionPanel = "MODELS_PANEL" | "DICTIONARY_PANEL" | "PRIVACY_PANEL";
+type SectionPanel = "MODELS_PANEL" | "DICTIONARY_PANEL" | "PRIVACY_PANEL" | "ABOUT_PANEL";
 
 const EXTRAS: Partial<Record<SettingSection, SectionPanel>> = {
   TRANSCRIPTION: "MODELS_PANEL",
   VOCABULARY: "DICTIONARY_PANEL",
   PRIVACY: "PRIVACY_PANEL",
+  GENERAL: "ABOUT_PANEL",
 };
 
 function SettingsSection({
@@ -253,6 +255,7 @@ function SettingsSection({
       {extra === "MODELS_PANEL" ? <ModelManager /> : null}
       {extra === "DICTIONARY_PANEL" ? <DictionaryManager /> : null}
       {extra === "PRIVACY_PANEL" ? <ClearHistoryControl /> : null}
+      {extra === "ABOUT_PANEL" ? <AboutRow /> : null}
 
       {advanced.length > 0 ? (
         <>

@@ -1,5 +1,5 @@
 /*!
- * SOURCE OF TRUTH KEYWORDS: install_tray, TrayMenu, MENU_DASHBOARD,
+ * SOURCE OF TRUTH KEYWORDS: install_tray, TrayMenu, MENU_VERSION, MENU_DASHBOARD,
  *   MENU_QUIT, show_dashboard, toggle_pill_window
  * WHAT:  The menu bar item: the only permanently visible part of Murmur, and
  *        the only way to reach the dashboard.
@@ -25,6 +25,7 @@ use tauri::{AppHandle, Manager};
 use crate::bootstrap::{DASHBOARD_WINDOW, PILL_WINDOW};
 use crate::error::{AppError, AppResult};
 
+const MENU_VERSION: &str = "version";
 const MENU_DASHBOARD: &str = "dashboard";
 const MENU_QUIT: &str = "quit";
 
@@ -34,13 +35,28 @@ const MENU_QUIT: &str = "quit";
  * WHERE: Called once by bootstrap::setup.
  */
 pub fn install_tray(app: &AppHandle) -> AppResult<()> {
+    // Which build is running, at a glance. Disabled: it is a label, not an
+    // action. Same owner as Settings' About row; see updates::app_version.
+    let version = MenuItem::with_id(
+        app,
+        MENU_VERSION,
+        format!("Murmur {}", crate::ipc::commands::updates::app_version(app)),
+        false,
+        None::<&str>,
+    )
+    .map_err(menu_error)?;
     let dashboard = MenuItem::with_id(app, MENU_DASHBOARD, "Open Murmur", true, None::<&str>)
         .map_err(menu_error)?;
     let separator = PredefinedMenuItem::separator(app).map_err(menu_error)?;
     let quit = MenuItem::with_id(app, MENU_QUIT, "Quit Murmur", true, Some("Cmd+Q"))
         .map_err(menu_error)?;
 
-    let menu = Menu::with_items(app, &[&dashboard, &separator, &quit]).map_err(menu_error)?;
+    let version_separator = PredefinedMenuItem::separator(app).map_err(menu_error)?;
+    let menu = Menu::with_items(
+        app,
+        &[&version, &version_separator, &dashboard, &separator, &quit],
+    )
+    .map_err(menu_error)?;
 
     TrayIconBuilder::with_id("murmur")
         // The identity mark (docs/04 §12), not the app icon. A menu-bar glyph
