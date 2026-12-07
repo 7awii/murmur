@@ -53,6 +53,17 @@ export const commands = {
 	requestPermission: (input: PermissionInput) => typedError<PermissionState, AppError>(__TAURI_INVOKE("request_permission", { input })),
 	openPrivacyPane: (input: PermissionInput) => typedError<null, AppError>(__TAURI_INVOKE("open_privacy_pane", { input })),
 	listInputDevices: () => typedError<DeviceInfo[], AppError>(__TAURI_INVOKE("list_input_devices")),
+	/**
+	 * 
+	 *  * WHAT:  The running version, with no network request.
+	 *  * WHY:   Separate from check_for_update on purpose: that answer is absent when
+	 *  *        the user has turned checks off and is an error when offline or before
+	 *  *        the first release exists, and "which version am I on" must still be
+	 *  *        answerable in all three cases.
+	 *  * WHERE: Settings' About row.
+	 *  
+	 */
+	getAppVersion: () => typedError<string, AppError>(__TAURI_INVOKE("get_app_version")),
 	checkForUpdate: () => typedError<UpdateCheck, AppError>(__TAURI_INVOKE("check_for_update")),
 	installUpdate: () => typedError<null, AppError>(__TAURI_INVOKE("install_update")),
 };

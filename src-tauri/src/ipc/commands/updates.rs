@@ -96,6 +96,39 @@ fn updater_error(err: tauri_plugin_updater::Error) -> AppError {
     .with_detail(err)
 }
 
+/**
+ * SOURCE OF TRUTH KEYWORDS: app_version, current_version, about_version
+ * WHAT:  The version of Murmur that is running.
+ * WHY:   ONE owner for it. Tauri's package_info carries the `version` from
+ *        tauri.conf.json, the same value the updater compares against
+ *        latest.json, so what the user is shown is what the updater believes.
+ *        The frontend never holds a version string of its own.
+ * WHERE: get_app_version (Settings' About row), look_for_update, and the tray
+ *        menu's first item.
+ */
+pub(crate) fn app_version(app: &tauri::AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+const VERSION: CommandSpec = CommandSpec::new("get_app_version", CapabilityKey::Updates);
+
+/**
+ * WHAT:  The running version, with no network request.
+ * WHY:   Separate from check_for_update on purpose: that answer is absent when
+ *        the user has turned checks off and is an error when offline or before
+ *        the first release exists, and "which version am I on" must still be
+ *        answerable in all three cases.
+ * WHERE: Settings' About row.
+ */
+#[tauri::command]
+#[specta::specta]
+pub async fn get_app_version(state: State<'_, AppState>) -> Result<String, AppError> {
+    execute(&state, VERSION, (), |ctx, ()| async move {
+        Ok(app_version(&ctx.state.app))
+    })
+    .await
+}
+
 const CHECK: CommandSpec = CommandSpec::new("check_for_update", CapabilityKey::Updates);
 
 /**
@@ -114,7 +147,7 @@ pub(crate) async fn look_for_update(state: &AppState) -> Result<UpdateCheck, App
         return Ok(UpdateCheck::Disabled);
     }
 
-    let current_version = state.app.package_info().version.to_string();
+    let current_version = app_version(&state.app);
     let updater = state.app.updater().map_err(updater_error)?;
 
     match updater.check().await.map_err(updater_error)? {
@@ -244,5 +277,34 @@ mod tests {
         assert_eq!(disabled.get("kind").and_then(|k| k.as_str()), Some("DISABLED"));
         assert_eq!(current.get("kind").and_then(|k| k.as_str()), Some("UP_TO_DATE"));
         assert_ne!(disabled.get("kind"), current.get("kind"));
+    }
+
+    /**
+     * WHAT:  The version the app reports is the package version, everywhere.
+     * WHY:   app_version reads Tauri's package_info, which comes from
+     *        tauri.conf.json. That file, Cargo.toml and package.json are bumped
+     *        by hand for every release; if they drift, the About row, the
+     *        tray, the updater's comparison and the release's file names stop
+     *        agreeing about which build this is.
+     */
+    #[test]
+    fn the_reported_version_is_the_package_version() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../../../tauri.conf.json"))
+                .expect("tauri.conf.json");
+        let package: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../package.json")).expect("package.json");
+        let cargo = env!("CARGO_PKG_VERSION");
+
+        assert_eq!(
+            conf["version"].as_str(),
+            Some(cargo),
+            "tauri.conf.json and Cargo.toml disagree"
+        );
+        assert_eq!(
+            package["version"].as_str(),
+            Some(cargo),
+            "package.json and Cargo.toml disagree"
+        );
     }
 }
