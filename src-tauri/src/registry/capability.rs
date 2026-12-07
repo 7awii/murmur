@@ -120,6 +120,14 @@ pub struct SettingDef {
     /// Hidden behind a disclosure. For settings that exist to unstick a
     /// specific machine, not ones people are expected to browse.
     pub advanced: bool,
+    /**
+     * SOURCE OF TRUTH KEYWORDS: internal_setting, never_rendered
+     * App state the app keeps for itself, not a preference: never rendered in
+     * Settings or offered in a per-app profile. "Setup complete" was a
+     * user-facing switch, so a user could flip it — and turning it off sent
+     * them back through onboarding on the next launch for no reason.
+     */
+    pub internal: bool,
 }
 
 /**

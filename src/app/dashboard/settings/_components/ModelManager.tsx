@@ -23,7 +23,10 @@
  *        On a Mac the engine measured as slow (`slow_hardware`), one line above
  *        the list says so and names the model to use; the row the backend marks
  *        `recommended` carries the same words. Both are suggestions — nothing
- *        here changes the Model setting.
+ *        here changes the Model setting — and the notice disappears once the
+ *        recommended model is the `active` one. UNVERIFIED (installed, never
+ *        checked, nothing checking it) offers Verify: a model reported as
+ *        VERIFYING with no check running once sat there for a whole launch.
  * WHERE: The transcription section of Settings. Also the shape onboarding's
  *        model step mirrors.
  */
@@ -41,6 +44,7 @@ import {
 import { unwrapCommand, useCommand } from "@/lib/ipc";
 import { useTauriEvent } from "@/lib/use-event";
 import { formatBytes, formatEta, formatRate } from "@/lib/format";
+import { modelActionLabel } from "@/lib/model-actions";
 import { ErrorSurface, ProgressBar, Skeleton } from "@/components/global";
 
 const STATE_LABEL: Readonly<Record<ModelState["kind"], string>> = {
@@ -48,6 +52,7 @@ const STATE_LABEL: Readonly<Record<ModelState["kind"], string>> = {
   DOWNLOADING: "Downloading",
   INTERRUPTED: "Download interrupted",
   VERIFYING: "Verifying",
+  UNVERIFIED: "Not checked yet",
   OPTIMIZING: "Optimising for the Neural Engine — 15 to 60 seconds, once",
   READY: "Ready",
   FAILED: "Failed",
@@ -103,7 +108,9 @@ export function ModelManager() {
 
   return (
     <div className="flex flex-col gap-2">
-      {capabilities.data?.slow_hardware && recommended ? (
+      {/* Only while it would change something: once the recommended model is
+          the one running, telling the user to switch to it is noise. */}
+      {capabilities.data?.slow_hardware && recommended && !recommended.active ? (
         <SlowMacNotice realtimeFactor={capabilities.data.realtime_factor} modelName={recommended.descriptor.display_name} />
       ) : null}
       <ul className="flex flex-col">
@@ -222,7 +229,7 @@ function ModelAction({
       className="hairline flex shrink-0 items-center gap-2 rounded-input bg-sunken px-3 py-1 text-body text-text-primary transition-colors hover:bg-sunken-strong"
     >
       <Download className="size-4" />
-      {state.kind === "FAILED" ? "Try again" : state.kind === "INTERRUPTED" ? "Resume" : "Download"}
+      {modelActionLabel(state)}
     </button>
   );
 }
