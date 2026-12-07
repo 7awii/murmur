@@ -30,7 +30,7 @@ use crate::ports::{
 };
 use crate::registry::CapabilityKey;
 use crate::session::SessionEvent;
-use crate::types::SessionState;
+use crate::types::{ModelId, SessionState};
 
 /**
  * SOURCE OF TRUTH KEYWORDS: Ports
@@ -153,6 +153,17 @@ pub struct AppState {
     inflight: Arc<Mutex<HashSet<CapabilityKey>>>,
     /// Last state the actor published. See `current_state`.
     published_state: Arc<Mutex<SessionState>>,
+    /**
+     * SOURCE OF TRUTH KEYWORDS: active_model, loaded_model
+     * WHAT:  The model the engine loaded at this launch.
+     * WHY:   Decided once by bootstrap::active_model_id and fixed for the
+     *        process — the engine cannot switch models without a restart — so
+     *        this is a record of that decision, not a second copy of a setting
+     *        that can change. The model manager needs it to stop recommending
+     *        a model that is already the one in use.
+     * WHERE: Set in bootstrap setup; read by list_models / get_model_status.
+     */
+    pub active_model: ModelId,
 }
 
 impl AppState {
@@ -162,8 +173,10 @@ impl AppState {
         ports: Ports,
         session: SessionHandle,
         app: tauri::AppHandle,
+        active_model: ModelId,
     ) -> Self {
         Self {
+            active_model,
             paths,
             db,
             ports,

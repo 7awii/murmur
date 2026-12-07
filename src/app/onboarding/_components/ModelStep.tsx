@@ -19,6 +19,7 @@ import { commands, events, type DownloadProgress, type ModelReport } from "@/lib
 import { unwrapCommand } from "@/lib/ipc";
 import { useTauriEvent } from "@/lib/use-event";
 import { formatBytes, formatEta, formatRate } from "@/lib/format";
+import { modelActionLabel } from "@/lib/model-actions";
 import { ProgressBar } from "@/components/global";
 
 export interface ModelStepProps {
@@ -117,7 +118,7 @@ export function ModelStep({ model, onChanged }: ModelStepProps) {
         className="hairline flex h-8 w-fit items-center gap-2 rounded-input bg-sunken px-3 text-body text-text-primary transition-colors hover:bg-sunken-strong"
       >
         <Download className="size-4" />
-        {state.kind === "FAILED" ? "Try again" : state.kind === "INTERRUPTED" ? "Resume" : "Download"}
+        {modelActionLabel(state)}
       </button>
     </div>
   );

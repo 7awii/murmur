@@ -27,12 +27,15 @@ pub struct ModelReport {
     pub path: Option<String>,
     /// The model to suggest on THIS machine. See ModelDescriptor::is_recommended.
     pub recommended: bool,
+    /// The model the engine is running right now. See AppState::active_model.
+    pub active: bool,
 }
 
 impl ModelReport {
-    fn new(status: ModelStatus, slow_hardware: bool) -> Self {
+    fn new(status: ModelStatus, slow_hardware: bool, active_model: &ModelId) -> Self {
         Self {
             recommended: status.descriptor.is_recommended(slow_hardware),
+            active: status.descriptor.id == *active_model,
             descriptor: status.descriptor,
             state: status.state,
             path: status.path.map(|p| p.to_string_lossy().into_owned()),
@@ -53,7 +56,7 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelReport>,
             .list()
             .await?
             .into_iter()
-            .map(|status| ModelReport::new(status, slow_hardware))
+            .map(|status| ModelReport::new(status, slow_hardware, &ctx.state.active_model))
             .collect())
     })
     .await
@@ -84,7 +87,11 @@ pub async fn get_model_status(
     execute(&state, STATUS, input, |ctx, input| async move {
         let slow_hardware = ctx.ports().engine.capabilities().slow_hardware;
         let status = ctx.ports().models.status(&input.model_id).await?;
-        Ok(ModelReport::new(status, slow_hardware))
+        Ok(ModelReport::new(
+            status,
+            slow_hardware,
+            &ctx.state.active_model,
+        ))
     })
     .await
 }
