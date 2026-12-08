@@ -1,7 +1,8 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: create_session, finalize_session, get_session,
  *   list_sessions, search_sessions, delete_session, delete_all_sessions,
- *   find_orphans, mark_orphaned, purge_older_than, NewSession, row_to_summary
+ *   find_orphans, mark_orphaned, purge_older_than, NewSession, row_to_summary,
+ *   update_final_text
  * WHAT:  Pure SQLite access to the sessions table. One verb per function.
  * WHY:   No business rules live here — no deciding what an outcome means, no
  *        calling another service, no orchestration. That is what keeps these
@@ -100,6 +101,30 @@ pub fn finalize_session(
                 result.error_code,
                 result.error_message,
             ],
+        )?;
+        Ok(())
+    })
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: update_final_text, correct_transcript
+ * WHAT:  Replaces a session's final text and word count. raw_text is left as
+ *        the model produced it.
+ * WHY:   A user correcting a word from the chat edits the words History owns,
+ *        so chat and History show one text. The FTS update trigger keeps search
+ *        in step. Deciding WHAT the new text is belongs to conversation/correct.rs.
+ * WHERE: Called by conversation/correct.rs (correct_message).
+ */
+pub fn update_final_text(
+    db: &Database,
+    id: &SessionId,
+    final_text: &str,
+    word_count: i64,
+) -> AppResult<()> {
+    db.with_connection(|conn| {
+        conn.execute(
+            "UPDATE sessions SET final_text = ?2, word_count = ?3 WHERE id = ?1",
+            params![id.as_str(), final_text, word_count],
         )?;
         Ok(())
     })
@@ -354,6 +379,38 @@ mod tests {
 
         assert_eq!(purge_older_than(&db, 5_000)?, 1);
         assert_eq!(count_sessions(&db)?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn updating_final_text_keeps_raw_text_and_reindexes_search() -> AppResult<()> {
+        let db = Database::open_in_memory()?;
+        let id = seed(&db, "s1", 1000)?;
+        finalize_session(
+            &db,
+            &id,
+            &SessionResult {
+                ended_at: 2000,
+                outcome: SessionOutcome::Delivered,
+                duration_ms: 1000,
+                language: Some("en".into()),
+                raw_text: Some("ship it to murmer".into()),
+                final_text: Some("ship it to murmer".into()),
+                word_count: Some(4),
+                delivery: DeliveryKind::Pasted,
+                error_code: None,
+                error_message: None,
+            },
+        )?;
+
+        update_final_text(&db, &id, "ship it to Murmur app", 5)?;
+
+        let stored = get_session(&db, &id)?.expect("session should exist");
+        assert_eq!(stored.final_text.as_deref(), Some("ship it to Murmur app"));
+        assert_eq!(stored.raw_text.as_deref(), Some("ship it to murmer"));
+        assert_eq!(stored.word_count, Some(5));
+        assert_eq!(search_sessions(&db, "app", 10)?.len(), 1);
+        assert_eq!(search_sessions(&db, "murmer", 10)?.len(), 0);
         Ok(())
     }
 }

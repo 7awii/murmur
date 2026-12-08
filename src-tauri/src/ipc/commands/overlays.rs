@@ -1,5 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: bubble_click, hide_bubble, open_settings, close_chat,
+ *   set_chat_text_input, ChatTextInputInput,
  *   ClickGate, BubbleClickInput, double_click_interval, bubble_gestures
  * WHAT:  The floating bubble's actions: a click starts or stops dictation, a
  *        double-click opens or closes the chat window, and its menu hides the
@@ -187,6 +188,41 @@ const CLOSE_CHAT: CommandSpec = CommandSpec::new("close_chat", CapabilityKey::Ov
 pub async fn close_chat(state: State<'_, AppState>) -> Result<(), AppError> {
     execute(&state, CLOSE_CHAT, (), |ctx, ()| async move {
         crate::overlay::hide_overlay(&ctx.state.app, OverlayKey::Chat, None);
+        Ok(())
+    })
+    .await
+}
+
+#[derive(Debug, serde::Deserialize, specta::Type)]
+pub struct ChatTextInputInput {
+    /// True while a field in the chat is open for typing.
+    pub active: bool,
+}
+
+impl Validate for ChatTextInputInput {
+    fn validate(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+const CHAT_TEXT_INPUT: CommandSpec =
+    CommandSpec::new("set_chat_text_input", CapabilityKey::Overlays);
+
+/**
+ * WHAT:  The chat's word-correction field opened (active) or closed.
+ * WHY:   The chat panel is never key on its own, so its field would receive no
+ *        keystrokes; it becomes key only while the field is open and hands
+ *        focus back on close — never activating Murmur (overlay/text_input.rs).
+ * WHERE: src/app/chat/_components/WordCorrection.tsx.
+ */
+#[tauri::command]
+#[specta::specta]
+pub async fn set_chat_text_input(
+    state: State<'_, AppState>,
+    input: ChatTextInputInput,
+) -> Result<(), AppError> {
+    execute(&state, CHAT_TEXT_INPUT, input, |ctx, input| async move {
+        crate::overlay::set_overlay_text_input(&ctx.state.app, OverlayKey::Chat, input.active);
         Ok(())
     })
     .await

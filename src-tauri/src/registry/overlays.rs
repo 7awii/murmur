@@ -52,6 +52,15 @@ pub struct OverlayDef {
      * make_non_activating). Every overlay that takes clicks must declare it.
      */
     pub non_activating: bool,
+    /**
+     * SOURCE OF TRUTH KEYWORDS: accepts_text_input, text_input_overlay
+     * It holds a text field (the chat's word correction). A borderless panel
+     * refuses key status, so such an overlay is swapped to a panel class that
+     * accepts it, and becomes key ONLY while a field asks for it
+     * (overlay/text_input.rs). Requires `non_activating`, so typing never
+     * activates Murmur.
+     */
+    pub accepts_text_input: bool,
     pub material: OverlayMaterial,
     /// The design token its glass is rounded by (tokens.css).
     pub radius_token: &'static str,
@@ -69,6 +78,7 @@ pub static OVERLAYS: &[OverlayDef] = &[
         draggable: false,
         accepts_clicks: false,
         non_activating: false,
+        accepts_text_input: false,
         material: OverlayMaterial::Hud,
         radius_token: "--radius-pill",
         position_setting: None,
@@ -82,6 +92,7 @@ pub static OVERLAYS: &[OverlayDef] = &[
         draggable: true,
         accepts_clicks: true,
         non_activating: true,
+        accepts_text_input: false,
         material: OverlayMaterial::Hud,
         radius_token: "--radius-bubble",
         position_setting: Some(keys::OVERLAY_BUBBLE_POSITION),
@@ -95,6 +106,7 @@ pub static OVERLAYS: &[OverlayDef] = &[
         draggable: true,
         accepts_clicks: true,
         non_activating: true,
+        accepts_text_input: true,
         material: OverlayMaterial::Popover,
         radius_token: "--radius-window",
         position_setting: Some(keys::OVERLAY_CHAT_POSITION),
@@ -132,6 +144,15 @@ mod tests {
             OVERLAYS.len(),
             "overlay labels must be unique"
         );
+    }
+
+    /// A text field in a panel that could activate Murmur would pull the user
+    /// out of the app they are dictating into the moment they typed.
+    #[test]
+    fn every_text_input_overlay_is_non_activating() {
+        for def in OVERLAYS.iter().filter(|def| def.accepts_text_input) {
+            assert!(def.non_activating && def.accepts_clicks, "{}", def.label);
+        }
     }
 
     /// A window Tauri has not granted anything to renders and then silently

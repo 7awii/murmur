@@ -28,7 +28,9 @@ pub use conversation::{
     Conversation, ConversationCursor, ConversationId, ConversationKind, ConversationMessage,
     ConversationPage, ConversationThread, MessageId, MessageKind,
 };
-pub use dictionary::{DictionaryEntry, DictionaryId, MatchKind};
+pub use dictionary::{
+    DictionaryEntry, DictionaryId, DictionaryWrite, DictionaryWriteOutcome, MatchKind,
+};
 pub use language::{language_label, language_options, LanguageOption, AUTO_LANGUAGE};
 pub use engine::{
     is_slow_hardware, DownloadProgress, EngineCapabilities, EngineFeature, EngineId,
