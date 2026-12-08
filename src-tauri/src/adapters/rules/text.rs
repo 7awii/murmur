@@ -1,7 +1,7 @@
 /*!
- * SOURCE OF TRUTH KEYWORDS: normalise_whitespace, expand_spoken_commands,
+ * SOURCE OF TRUTH KEYWORDS: normalise_whitespace,
  *   strip_fillers, apply_dictionary, dedupe_stutters, normalise_punctuation,
- *   capitalise_sentences, ensure_terminal_punctuation, FILLERS, SPOKEN_COMMANDS
+ *   capitalise_sentences, ensure_terminal_punctuation, FILLERS
  * WHAT:  The individual enhancement rules. Each is a pure function from string
  *        to string.
  * WHY:   Pure because that makes them table-testable, and the table tests are
@@ -14,7 +14,8 @@
  *        filler list over Hindi or Arabic would delete real words, and a
  *        transcription tool that silently eats content is worse than one that
  *        leaves an "um" in.
- * WHERE: Composed in order by adapters/rules/mod.rs.
+ * WHERE: Composed in order by adapters/rules/mod.rs. Spoken commands live
+ *        in spoken_commands.rs, which shares replace_whole_words.
  */
 
 use crate::types::{DictionaryEntry, LanguageCode, MatchKind};
@@ -24,24 +25,6 @@ use crate::types::{DictionaryEntry, LanguageCode, MatchKind};
 const ENGLISH_FILLERS: &[&str] = &[
     "um", "uh", "erm", "hmm", "mhm", "uhh", "umm", "er", "ah", "like", "you know", "i mean",
     "sort of", "kind of", "basically", "literally", "actually",
-];
-
-/// Only the unambiguous ones. "period" is deliberately absent as a bare word
-/// because it is a real noun — it is handled as "full stop" and "new line"
-/// style multi-word phrases only.
-const ENGLISH_SPOKEN_COMMANDS: &[(&str, &str)] = &[
-    ("new paragraph", "\n\n"),
-    ("new line", "\n"),
-    ("full stop", "."),
-    ("question mark", "?"),
-    ("exclamation mark", "!"),
-    ("open quote", "\""),
-    ("close quote", "\""),
-    ("open paren", "("),
-    ("close paren", ")"),
-    ("semicolon", ";"),
-    ("colon", ":"),
-    ("comma", ","),
 ];
 
 fn is_english(language: Option<&LanguageCode>) -> bool {
@@ -61,6 +44,10 @@ pub fn normalise_whitespace(text: &str) -> String {
     for ch in text.chars() {
         match ch {
             '\n' => {
+                // A line never ends in a space: "comma new line" leaves one.
+                if out.ends_with(' ') {
+                    out.pop();
+                }
                 // Two newlines is a paragraph; more than that is noise.
                 if newline_run < 2 {
                     out.push('\n');
@@ -83,28 +70,6 @@ pub fn normalise_whitespace(text: &str) -> String {
     }
 
     out.trim().to_string()
-}
-
-/**
- * WHAT:  Turns "new line", "comma" and friends into the characters they name.
- * WHY:   Matched longest-first so "new paragraph" is not consumed by "new
- *        line"'s prefix, and only on whole-word boundaries so "commander" is
- *        never rewritten to ",nder".
- * WHERE: Runs before punctuation normalisation, so what it inserts gets tidied.
- */
-pub fn expand_spoken_commands(text: &str, language: Option<&LanguageCode>) -> String {
-    if !is_english(language) {
-        return text.to_string();
-    }
-
-    let mut commands: Vec<&(&str, &str)> = ENGLISH_SPOKEN_COMMANDS.iter().collect();
-    commands.sort_by_key(|(phrase, _)| std::cmp::Reverse(phrase.len()));
-
-    let mut out = text.to_string();
-    for (phrase, replacement) in commands {
-        out = replace_whole_words(&out, phrase, replacement, false);
-    }
-    out
 }
 
 /**
@@ -507,13 +472,17 @@ pub fn normalise_punctuation(text: &str) -> String {
             '\u{201C}' | '\u{201D}' => out.push('"'),
             '\u{2013}' | '\u{2014}' => out.push('-'),
             ' ' => {
-                // Drop a space that sits before closing punctuation.
-                if matches!(chars.peek(), Some(&next) if matches!(next, ',' | '.' | '!' | '?' | ';' | ':')) {
+                // Drop a space that sits before closing punctuation, or just
+                // inside a bracket. Arabic's own comma, question mark and
+                // semicolon (، ؟ ؛) close a clause the same way.
+                if matches!(chars.peek(), Some(&next) if is_closing_mark(next) || next == ')')
+                    || out.ends_with('(')
+                {
                     continue;
                 }
                 out.push(' ');
             }
-            c if matches!(c, '.' | ',' | '!' | '?') => {
+            c if matches!(c, '.' | ',' | '!' | '?' | '،' | '؟') => {
                 out.push(c);
                 // Collapse a doubled terminal mark, but leave "..." alone —
                 // an ellipsis is intentional often enough to preserve.
@@ -528,6 +497,12 @@ pub fn normalise_punctuation(text: &str) -> String {
     }
 
     out
+}
+
+/// Marks that close a clause, Latin and Arabic: no space before them, and
+/// text that ends in one needs no added full stop.
+fn is_closing_mark(c: char) -> bool {
+    matches!(c, ',' | '.' | '!' | '?' | ';' | ':' | '،' | '؟' | '؛')
 }
 
 /**
@@ -571,7 +546,7 @@ pub fn ensure_terminal_punctuation(text: &str) -> String {
     let ends_cleanly = trimmed
         .chars()
         .last()
-        .map(|c| matches!(c, '.' | '!' | '?' | ':' | ';' | ',' | '"' | ')'))
+        .map(|c| is_closing_mark(c) || matches!(c, '"' | ')'))
         .unwrap_or(false);
 
     if ends_cleanly || text.ends_with('\n') {
@@ -592,7 +567,7 @@ pub fn ensure_terminal_punctuation(text: &str) -> String {
  * WHERE: The matching primitive under the dictionary, filler and spoken-command
  *        rules.
  */
-fn replace_whole_words(
+pub(super) fn replace_whole_words(
     haystack: &str,
     needle: &str,
     replacement: &str,
@@ -673,28 +648,7 @@ mod tests {
         assert_eq!(normalise_whitespace("  a   b  "), "a b");
         assert_eq!(normalise_whitespace("a\n\n\n\nb"), "a\n\nb");
         assert_eq!(normalise_whitespace("a\nb"), "a\nb");
-    }
-
-    // ── spoken commands ──────────────────────────────────────────────────
-
-    #[test]
-    fn spoken_commands_expand_longest_first() {
-        let out = expand_spoken_commands("hello new paragraph world", Some(&english()));
-        assert_eq!(out.trim(), "hello \n\n world".trim());
-    }
-
-    #[test]
-    fn spoken_commands_do_not_fire_inside_a_longer_word() {
-        // "commander" must survive a rule that replaces "comma".
-        let out = expand_spoken_commands("the commander said", Some(&english()));
-        assert_eq!(out, "the commander said");
-    }
-
-    #[test]
-    fn spoken_commands_are_skipped_for_other_languages() {
-        let hindi = LanguageCode("hi".into());
-        let text = "comma new line";
-        assert_eq!(expand_spoken_commands(text, Some(&hindi)), text);
+        assert_eq!(normalise_whitespace("a, \n b"), "a,\nb");
     }
 
     // ── fillers ──────────────────────────────────────────────────────────
