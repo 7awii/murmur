@@ -1,12 +1,13 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: pickText, TextPick, word-at-point, selected-phrase,
- *   caretRangeFromPoint, Intl.Segmenter, utf16-offset
+ *   caretRangeFromPoint, WORD_PATTERN, utf16-offset
  * WHAT:  A pointer-up inside one text element -> the selected phrase, or the
  *        word under the pointer, with its UTF-16 offset in that element's text.
  * WHY:   Offsets are UTF-16 because that is what JS strings index by; the
- *        backend converts (conversation/correct.rs). Words come from
- *        Intl.Segmenter rather than a regex, so an accented or non-Latin word
- *        is one word. Surrounding spaces of a selection are trimmed off and
+ *        backend converts (conversation/correct.rs). Words are runs of
+ *        Unicode letters, marks and digits (plus inner apostrophes and
+ *        hyphens), so an accented or non-Latin word is one word; the project's
+ *        TS lib predates Intl.Segmenter. Surrounding spaces of a selection are trimmed off and
  *        the offset moved with them. A selection that leaves the element is
  *        not a pick: its offset would mean nothing in this text.
  * WHERE: ChatBubble's onPickText; consumed by the chat's MessageBubble.
@@ -19,7 +20,7 @@ export interface TextPick {
   start: number;
 }
 
-const words = new Intl.Segmenter(undefined, { granularity: "word" });
+const WORD_PATTERN = /[\p{L}\p{M}\p{N}]+(?:['’-][\p{L}\p{M}\p{N}]+)*/gu;
 
 /** Offset of a DOM position (node, offset) within `root`'s text content. */
 function offsetIn(root: Node, node: Node, offset: number): number | null {
@@ -51,11 +52,9 @@ export function pickText(root: HTMLElement, event: { clientX: number; clientY: n
   if (!caret) return null;
   const at = offsetIn(root, caret.startContainer, caret.startOffset);
   if (at === null) return null;
-  for (const segment of words.segment(content)) {
-    const end = segment.index + segment.segment.length;
-    if (segment.isWordLike && at >= segment.index && at <= end) {
-      return { text: segment.segment, start: segment.index };
-    }
+  for (const match of content.matchAll(WORD_PATTERN)) {
+    const start = match.index;
+    if (at >= start && at <= start + match[0].length) return { text: match[0], start };
   }
   return null;
 }
