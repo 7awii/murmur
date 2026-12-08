@@ -229,7 +229,8 @@
    * web layer only has to agree with it about size.
    *
    * ONE WIDTH FOR EVERY LIVE STATE. Arming, recording and cancel-armed are all
-   * --pill-width, so nothing resizes during a dictation. The old grow-to-cancel
+   * --pill-width, so nothing resizes during a dictation — except the single
+   * widening to --pill-width-words when live words arrive (below). The old grow-to-cancel
    * (176 -> 208) was a window resize racing a CSS width morph that was never
    * frame-locked to it, and every frame where the two disagreed showed bare
    * glass beside the pill. 200px is what the documented contents actually
@@ -274,6 +275,17 @@
    * runtime. */
   --pill-width-failed: 360px;
   --pill-height-failed: 56px;
+
+  /* Live words (pill.show_live_words). The pill widens ONCE, when this
+   * appearance's first words arrive, to --pill-width-words, and holds it: the
+   * words box is fixed and dissolves its overflow at the START edge over
+   * --pill-words-fade, so new words never resize the window — only the native
+   * window moves the pill as an object. Read by src-tauri/src/tray.rs and
+   * clamped there to the display. The waveform shrinks to
+   * --pill-words-waveform-bars beside the words so they get the room. */
+  --pill-width-words: 320px;
+  --pill-words-fade: 24px;
+  --pill-words-waveform-bars: 8;
 
   /* The countdown line of docs/04 §7 — the cancel-armed state. Starts full and
    * drains to zero. Height only; its width is whatever the middle slot gives it,

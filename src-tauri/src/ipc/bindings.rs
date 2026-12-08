@@ -98,6 +98,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             events::SessionStateChanged,
             events::TranscriptDelivered,
             events::TranscriptUpdated,
+            events::PillWordsChanged,
             events::ConversationUpdated,
             events::MessageUpserted,
             events::PermissionsChanged,
