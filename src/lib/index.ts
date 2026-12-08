@@ -1,6 +1,6 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: lib-barrel, cn, springFor, transitionFor, useCommand,
- *   useTauriEvent, formatClock, formatRelativeTime, bindingFromCapture, iconFor
+ *   useTauriEvent, useLiveTranscript, formatClock, formatRelativeTime, bindingFromCapture, iconFor
  * WHAT:  Barrel for src/lib — the frontend's non-visual helpers.
  * WHY:   One import path per folder boundary (CLAUDE.md §8), so a consumer
  *        never has to know which file inside lib/ owns a helper. bindings.ts is
@@ -24,6 +24,7 @@ export {
 } from "./motion";
 export { useCommand, unwrapCommand, toAppError, type CommandResult, type CommandState } from "./ipc";
 export { useTauriEvent, type TauriEventChannel } from "./use-event";
+export { useLiveTranscript } from "./use-live-transcript";
 export { modelActionLabel } from "./model-actions";
 export {
   formatClock,

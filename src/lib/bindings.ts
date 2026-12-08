@@ -78,6 +78,7 @@ export const events = {
 	sessionStateChanged: makeEvent<SessionStateChanged>("session-state-changed"),
 	settingsChanged: makeEvent<SettingsChanged>("settings-changed"),
 	transcriptDelivered: makeEvent<TranscriptDelivered>("transcript-delivered"),
+	transcriptUpdated: makeEvent<TranscriptUpdated>("transcript-updated"),
 	updateAvailable: makeEvent<UpdateAvailable>("update-available"),
 };
 
@@ -514,6 +515,39 @@ export type LatencySummary = {
 export type ListHistoryInput = {
 	limit: number,
 	offset: number,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: LiveTranscript, live_text, is_final,
+ *  *   latest_segment, transcript_updated
+ *  * WHAT:  The text a session has committed so far, pushed after every decode,
+ *  *        and once more — with `is_final` — when the session ends.
+ *  * WHY:   `text` is the WHOLE committed transcript, re-joined and re-enhanced
+ *  *        from scratch each time, never a delta to append. A delta stream would
+ *  *        make every subscriber re-implement the seam de-duplication and the
+ *  *        enhancement rules, and a dropped event would corrupt the text for the
+ *  *        rest of the session; a snapshot is self-healing.
+ *  *
+ *  *        Every session ends with exactly ONE final event. On delivery its text
+ *  *        is exactly what was pasted; on cancel, failure or silence it is EMPTY,
+ *  *        because nothing will be delivered and Escape means gone — a UI still
+ *  *        holding the words after Escape would contradict that.
+ *  * WHERE: Built by session/live_transcript.rs; carried by the EventSink port as
+ *  *        ipc::events::TranscriptUpdated; read by src/lib/use-live-transcript.ts.
+ *  
+ */
+export type LiveTranscript = {
+	session_id: SessionId,
+	/**  Everything committed so far, after joining and enhancement. */
+	text: string,
+	/**
+	 *  The raw text the decode that triggered this event contributed. None on
+	 *  the final event, which is not a decode.
+	 */
+	latest_segment: string | null,
+	language: LanguageCode | null,
+	is_final: boolean,
 };
 
 /**
@@ -1037,6 +1071,24 @@ export type StatsSummary = {
 export type TranscriptDelivered = {
 	word_count: number,
 	delivery: DeliveryKind,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: TranscriptUpdated, live_transcript_event
+ *  * WHAT:  The live text of a session: a snapshot after every decode, then one
+ *  *        final event when the session ends.
+ *  * WHY:   Wraps the domain type rather than repeating its fields, the same way
+ *  *        SessionStateChanged wraps SessionState — the port cannot import this
+ *  *        file (it sits below ipc/), so the fields have one owner in types/ and
+ *  *        this is only the channel name. The final-event contract is documented
+ *  *        on types::LiveTranscript.
+ *  * WHERE: Emitted by adapters/events.rs for session/live_transcript.rs;
+ *  *        consumed by src/lib/use-live-transcript.ts.
+ *  
+ */
+export type TranscriptUpdated = {
+	transcript: LiveTranscript,
 };
 
 /**

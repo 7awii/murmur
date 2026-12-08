@@ -349,6 +349,7 @@ impl SessionActor {
                         message.clone(),
                         self.started_at.take(),
                     );
+                    self.ctx.live_text().publish_discarded(&session_id);
                 }
             }
             Effect::EmitState => self.emit_state(),
@@ -497,6 +498,9 @@ impl SessionActor {
         if let Err(err) = services::sessions::delete_session(&self.ctx.db, &session_id) {
             tracing::error!(error = %err, "could not destroy a cancelled session");
         }
+        // Its decodes still in flight are dropped by handle_decode's routing,
+        // so this empty final event is the last thing the stream says about it.
+        self.ctx.live_text().publish_discarded(&session_id);
     }
 
     async fn handle_capture(&mut self, event: CaptureEvent) {
@@ -571,12 +575,30 @@ impl SessionActor {
          */
         match self.pending.get_mut(&decode.session_id) {
             Some(pending) => {
-                let _timer = pending.latency.stage_timer(LatencyStage::Assemble);
-                pending.assembler.push_segments(&decode.segments);
+                {
+                    let _timer = pending.latency.stage_timer(LatencyStage::Assemble);
+                    pending.assembler.push_segments(&decode.segments);
+                }
+                self.ctx.live_text().publish_progress(
+                    &decode.session_id,
+                    &pending.assembler,
+                    &pending.settings,
+                    pending.detected_language.as_ref(),
+                    &decode.segments,
+                );
             }
             None if Some(&decode.session_id) == self.machine.session_id() => {
-                let _timer = self.latency.stage_timer(LatencyStage::Assemble);
-                self.assembler.push_segments(&decode.segments);
+                {
+                    let _timer = self.latency.stage_timer(LatencyStage::Assemble);
+                    self.assembler.push_segments(&decode.segments);
+                }
+                self.ctx.live_text().publish_progress(
+                    &decode.session_id,
+                    &self.assembler,
+                    &self.settings,
+                    self.detected_language.as_ref(),
+                    &decode.segments,
+                );
             }
             None => {
                 // Belongs to a recording that was cancelled, or one already
