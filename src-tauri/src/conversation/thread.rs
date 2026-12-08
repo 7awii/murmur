@@ -2,12 +2,15 @@
  * SOURCE OF TRUTH KEYWORDS: thread, get_thread, resolve_message,
  *   ConversationThread, final_text_link
  * WHAT:  Reads one conversation back as a ConversationThread: persisted
- *        messages oldest first, with the live message of a session still
+ *        messages oldest first, with the live segments of a session still
  *        decoding appended last.
  * WHY:   A TranscriptFinal row carries no words — they are read from the
  *        History row its session_id names (see feed.rs, rule 3). When that row
  *        is gone, deleted or purged from History, the message is left out
  *        rather than shown as an empty bubble: the user removed those words.
+ *        A stacked segment reads only its span of that text; a span that no
+ *        longer fits the text (never expected — History text is not edited)
+ *        is left out the same way rather than slicing mid-character.
  * WHERE: Called by ipc/commands/conversations.rs (get_conversation).
  */
 
@@ -32,9 +35,7 @@ impl ConversationFeed {
                 messages.push(message);
             }
         }
-        if let Some(live) = self.live_message(id) {
-            messages.push(live);
-        }
+        messages.extend(self.live_messages(id));
 
         Ok(Some(ConversationThread {
             conversation,
@@ -56,7 +57,16 @@ fn resolve_message(db: &Database, stored: StoredMessage) -> AppResult<Option<Con
                     .and_then(|summary| summary.final_text),
                 None => None,
             };
-            match linked {
+            let words = match (linked, stored.span) {
+                (Some(text), None) => Some(text),
+                (Some(text), Some(span)) => usize::try_from(span.start)
+                    .ok()
+                    .zip(usize::try_from(span.end).ok())
+                    .and_then(|(start, end)| text.get(start..end))
+                    .map(str::to_string),
+                (None, _) => None,
+            };
+            match words {
                 Some(text) if !text.trim().is_empty() => text,
                 _ => return Ok(None),
             }

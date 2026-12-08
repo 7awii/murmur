@@ -16,6 +16,7 @@ pub mod machine;
 #[cfg(test)]
 mod e2e_tests;
 pub mod settings_view;
+pub mod target;
 
 pub use actor::SessionActor;
 pub use settings_view::SessionSettings;

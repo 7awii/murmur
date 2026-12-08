@@ -234,6 +234,7 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
     let actor = SessionActor::new(state.session_context(), worker, decode_rx, settings.clone());
     tauri::async_runtime::spawn(actor.run(event_rx));
 
+    link_history_to_conversations(&state);
     apply_window_vibrancy(app);
     // Every floating window the registry declares, created here (main
     // thread) before the pill is sized. See overlay.rs.
@@ -574,6 +575,27 @@ fn recover_orphans(db: &Database) {
  *        true.
  */
 const UPDATE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: link_history_to_conversations, history_backfill_launch
+ * WHAT:  Gives every History session that predates conversations its
+ *        conversation, so the chat window's feed starts at the first dictation.
+ * WHY:   Synchronous, before the overlays are created: the chat window reads
+ *        its first page as soon as its webview loads, and a backfill still
+ *        running then would show a feed missing its oldest dictations until the
+ *        next launch. It is one indexed lookup per History row, and writes only
+ *        on the first launch after the update (conversation/page.rs). A failure
+ *        is logged, never fatal: the old dictations are missing from the chat,
+ *        not from History.
+ * WHERE: setup, after AppState exists and before create_overlays.
+ */
+fn link_history_to_conversations(state: &AppState) {
+    match state.conversations.backfill_history(&state.db) {
+        Ok(0) => {}
+        Ok(linked) => tracing::info!(linked, "linked earlier History to the chat"),
+        Err(err) => tracing::warn!(error = %err, "could not link earlier History to the chat"),
+    }
+}
 
 /**
  * SOURCE OF TRUTH KEYWORDS: start_update_checks, lying_control

@@ -24,8 +24,8 @@ pub mod transcript;
 
 pub use audio::{AudioChunk, AudioLevel, CaptureMode, ChunkKind, DeviceInfo, TARGET_SAMPLE_RATE};
 pub use conversation::{
-    Conversation, ConversationId, ConversationKind, ConversationMessage, ConversationThread,
-    MessageId, MessageKind,
+    Conversation, ConversationCursor, ConversationId, ConversationKind, ConversationMessage,
+    ConversationPage, ConversationThread, MessageId, MessageKind,
 };
 pub use dictionary::{DictionaryEntry, DictionaryId, MatchKind};
 pub use language::{language_label, language_options, LanguageOption, AUTO_LANGUAGE};

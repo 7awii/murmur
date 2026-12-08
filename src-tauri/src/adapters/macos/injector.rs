@@ -96,6 +96,7 @@ pub struct MacosInjector<P: PermissionProvider> {
 
 impl<P: PermissionProvider> MacosInjector<P> {
     pub fn new(permissions: P) -> Self {
+        track_external_apps();
         Self { permissions }
     }
 
@@ -162,6 +163,10 @@ impl<P: PermissionProvider> TextInjector for MacosInjector<P> {
 
     fn frontmost_app(&self) -> Option<FrontmostApp> {
         frontmost_application()
+    }
+
+    fn last_external_app(&self) -> Option<FrontmostApp> {
+        LAST_EXTERNAL.lock().clone()
     }
 
     /**
@@ -253,6 +258,14 @@ impl<P: PermissionProvider> TextInjector for MacosInjector<P> {
             });
         }
 
+        if let Err(reason) = return_to_target(request.target.as_ref()) {
+            return Ok(InjectionOutcome {
+                delivery: DeliveryKind::ClipboardOnly,
+                reason: Some(reason),
+                clipboard_write_ms,
+            });
+        }
+
         std::thread::sleep(timing.before_paste);
 
         if let Err(err) = Self::post_paste() {
@@ -299,7 +312,7 @@ fn secure_input_active() -> bool {
  * WHERE: Sampled at session start.
  */
 fn frontmost_application() -> Option<FrontmostApp> {
-    use objc2_app_kit::NSWorkspace;
+    use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 
     // These bindings are safe in objc2 0.6 — no `unsafe` block is needed, and
     // keeping a redundant one would train readers to skim past the keyword in
@@ -311,7 +324,118 @@ fn frontmost_application() -> Option<FrontmostApp> {
         .localizedName()
         .map(|n| n.to_string())
         .unwrap_or_else(|| bundle_id.clone());
-    Some(FrontmostApp { bundle_id, name })
+    // By process, not bundle id: a dev build runs under another identity.
+    let is_self =
+        app.processIdentifier() == NSRunningApplication::currentApplication().processIdentifier();
+    Some(FrontmostApp {
+        bundle_id,
+        name,
+        is_self,
+    })
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: LAST_EXTERNAL, track_external_apps,
+ *   NSWorkspaceDidActivateApplicationNotification, last_external_app
+ * WHAT:  The most recent app other than Murmur that became active, kept
+ *        current by a workspace activation observer.
+ * WHY:   When a recording starts with Murmur itself in front (Settings, the
+ *        dashboard), the words belong to the app the user was in just before;
+ *        only an observer knows which that was. Registered once per process;
+ *        the observer token is deliberately leaked — it must live as long as
+ *        the process and there is no teardown that would remove it. The block
+ *        re-reads frontmostApplication rather than parsing userInfo: the
+ *        activated app IS the frontmost one when the notification arrives.
+ * WHERE: Registered by MacosInjector::new; read by last_external_app.
+ */
+static LAST_EXTERNAL: parking_lot::Mutex<Option<FrontmostApp>> = parking_lot::Mutex::new(None);
+
+fn remember_if_external() {
+    if let Some(app) = frontmost_application().filter(|app| !app.is_self) {
+        *LAST_EXTERNAL.lock() = Some(app);
+    }
+}
+
+fn track_external_apps() {
+    static REGISTERED: std::sync::Once = std::sync::Once::new();
+    REGISTERED.call_once(|| {
+        use objc2_app_kit::{NSWorkspace, NSWorkspaceDidActivateApplicationNotification};
+
+        remember_if_external();
+        let block =
+            block2::RcBlock::new(|_: std::ptr::NonNull<objc2_foundation::NSNotification>| {
+                remember_if_external();
+            });
+        let center = NSWorkspace::sharedWorkspace().notificationCenter();
+        // SAFETY: the name is AppKit's own constant; the block only reads
+        // NSWorkspace (thread-safe) and a Mutex, so it is sendable as the
+        // method requires; no object filter and no queue (posting thread).
+        let token = unsafe {
+            center.addObserverForName_object_queue_usingBlock(
+                Some(NSWorkspaceDidActivateApplicationNotification),
+                None,
+                None,
+                &block,
+            )
+        };
+        std::mem::forget(token);
+    });
+}
+
+/// How long to wait for the target app to come to the front.
+const RETURN_TIMEOUT: Duration = Duration::from_millis(800);
+const RETURN_POLL: Duration = Duration::from_millis(20);
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: return_to_target, reactivate_target
+ * WHAT:  Brings the paste target to the front and waits until it is there;
+ *        Err(reason) when it cannot, so the caller keeps the text on the
+ *        clipboard instead of pasting into the wrong app.
+ * WHY:   A synthetic ⌘V goes to whatever is frontmost. If that is Murmur (the
+ *        chat window, Settings) or another app the user switched to, the paste
+ *        lands there. With no target at all, pasting is only safe when Murmur
+ *        is not in front. NSRunningApplication is documented thread-safe, so
+ *        this runs on the delivery thread.
+ * WHERE: MacosInjector::deliver, just before the paste.
+ */
+fn return_to_target(target: Option<&FrontmostApp>) -> Result<(), String> {
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+    use objc2_foundation::NSString;
+
+    let front = frontmost_application();
+    let Some(target) = target else {
+        return match front {
+            Some(app) if app.is_self => {
+                Err("Text copied. Murmur was in front, so there was nowhere to paste it.".into())
+            }
+            _ => Ok(()),
+        };
+    };
+    if front.is_some_and(|app| app.bundle_id == target.bundle_id) {
+        return Ok(());
+    }
+
+    let running = NSRunningApplication::runningApplicationsWithBundleIdentifier(
+        &NSString::from_str(&target.bundle_id),
+    );
+    let activated = running
+        .firstObject()
+        .is_some_and(|app| app.activateWithOptions(NSApplicationActivationOptions::empty()));
+    if activated {
+        let deadline = std::time::Instant::now() + RETURN_TIMEOUT;
+        while std::time::Instant::now() < deadline {
+            if frontmost_application().is_some_and(|app| app.bundle_id == target.bundle_id) {
+                tracing::info!(target = %target.bundle_id, "returned to the paste target");
+                return Ok(());
+            }
+            std::thread::sleep(RETURN_POLL);
+        }
+    }
+    tracing::warn!(target = %target.bundle_id, activated, "could not return to the paste target");
+    Err(format!(
+        "Text copied. Murmur could not switch back to {} to paste it.",
+        target.name
+    ))
 }
 
 #[link(name = "Carbon", kind = "framework")]
@@ -466,6 +590,7 @@ mod tests {
             // defaults would add 190ms of sleep to each of them.
             paste_delay_ms: 0,
             clipboard_restore_delay_ms: 0,
+            target: None,
         })?;
 
         assert_eq!(
@@ -510,6 +635,7 @@ mod tests {
             restore_clipboard: false,
             paste_delay_ms: 0,
             clipboard_restore_delay_ms: 0,
+            target: None,
         })?;
 
         assert_eq!(outcome.delivery, DeliveryKind::ClipboardOnly);
@@ -601,6 +727,7 @@ mod tests {
             restore_clipboard: true,
             paste_delay_ms: 75,
             clipboard_restore_delay_ms: 320,
+            target: None,
         };
 
         let timing = PasteTiming::from_request(&request);
@@ -633,6 +760,7 @@ mod tests {
             // defaults would add 190ms of sleep to each of them.
             paste_delay_ms: 0,
             clipboard_restore_delay_ms: 0,
+            target: None,
         })?;
 
         // The crucial assertion: this is a SUCCESS with a different delivery,
@@ -657,6 +785,7 @@ mod tests {
             // defaults would add 190ms of sleep to each of them.
             paste_delay_ms: 0,
             clipboard_restore_delay_ms: 0,
+            target: None,
         })?;
 
         let mut clipboard = MacosInjector::<FakePermissions>::clipboard()?;

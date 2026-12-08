@@ -1,29 +1,40 @@
 /**
- * SOURCE OF TRUTH KEYWORDS: ThreadSwitcher, ThreadSwitcherProps, recent-threads,
- *   thread-menu, conversation-picker
- * WHAT:  The chat header's title as a button that opens a short menu of recent
- *        conversations; picking one calls onSelect with its id.
+ * SOURCE OF TRUTH KEYWORDS: DictationJumper, DictationJumperProps, DictationJump,
+ *   jump-to-dictation, dictation-menu
+ * WHAT:  The chat header's title as a button that opens a menu of the loaded
+ *        dictations, newest first; picking one calls onJump with its id and
+ *        the chat scrolls to that dictation's divider.
  * WHY:   A menu of buttons, not a native <select>: the chat window is a
  *        non-activating panel that never takes focus, and a native popup menu
  *        expects a key window. Picking from a list the app itself supplies is
  *        a choice, not free input, so there is no schema to validate. Closes on
  *        a pick, on Escape and on a press outside it.
- * WHERE: The header of src/app/chat/Chat.tsx, fed by useConversations.
+ *        Was ThreadSwitcher, which switched between separate threads; the
+ *        chat is now one continuous feed, so picking a dictation moves the
+ *        reader through it instead.
+ * WHERE: The header of src/app/chat/Chat.tsx, fed by useConversationFeed.
  */
 
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
-import type { Conversation } from "@/lib/bindings";
-import { cn, formatRelativeTime } from "@/lib";
 
-export interface ThreadSwitcherProps {
-  title: string;
-  conversations: readonly Conversation[];
-  selectedId: string | null;
-  onSelect: (id: string) => void;
+/** One entry of the menu: what to show and where it jumps. */
+export interface DictationJump {
+  id: string;
+  /** When it was spoken. */
+  label: string;
+  /** Its first words, or a word for why there are none. */
+  preview: string;
 }
 
-export function ThreadSwitcher({ title, conversations, selectedId, onSelect }: ThreadSwitcherProps) {
+export interface DictationJumperProps {
+  title: string;
+  /** Newest first. */
+  dictations: readonly DictationJump[];
+  onJump: (id: string) => void;
+}
+
+export function DictationJumper({ title, dictations, onJump }: DictationJumperProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
@@ -51,39 +62,33 @@ export function ThreadSwitcher({ title, conversations, selectedId, onSelect }: T
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}
-        disabled={conversations.length < 2}
+        disabled={dictations.length < 2}
         onClick={() => setOpen((value) => !value)}
         className="flex min-w-0 items-center gap-1 rounded-input px-2 py-1 text-label text-text-primary transition-colors hover:bg-sunken disabled:hover:bg-transparent"
       >
         <span className="truncate">{title}</span>
-        {conversations.length > 1 ? <ChevronDown className="size-4 shrink-0 text-text-secondary" /> : null}
+        {dictations.length > 1 ? <ChevronDown className="size-4 shrink-0 text-text-secondary" /> : null}
       </button>
       {open ? (
         <div
           id={menuId}
           role="menu"
-          aria-label="Recent conversations"
+          aria-label="Dictations"
           className="material-elevated absolute top-full left-0 z-10 mt-1 max-h-64 w-64 overflow-y-auto rounded-input p-1"
         >
-          {conversations.map((conversation) => (
+          {dictations.map((dictation) => (
             <button
-              key={conversation.id}
+              key={dictation.id}
               type="button"
-              role="menuitemradio"
-              aria-checked={conversation.id === selectedId}
+              role="menuitem"
               onClick={() => {
-                onSelect(conversation.id);
+                onJump(dictation.id);
                 setOpen(false);
               }}
-              className={cn(
-                "flex w-full items-center justify-between gap-3 rounded-input px-2 py-1 text-left transition-colors hover:bg-sunken",
-                conversation.id === selectedId && "bg-sunken-strong",
-              )}
+              className="flex w-full flex-col items-start rounded-input px-2 py-1 text-left transition-colors hover:bg-sunken"
             >
-              <span className="truncate text-body text-text-primary">{conversation.title}</span>
-              <span className="shrink-0 text-caption text-text-tertiary">
-                {formatRelativeTime(conversation.created_at)}
-              </span>
+              <span className="text-caption text-text-tertiary">{dictation.label}</span>
+              <span className="w-full truncate text-body text-text-primary">{dictation.preview}</span>
             </button>
           ))}
         </div>

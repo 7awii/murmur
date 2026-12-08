@@ -22,6 +22,7 @@ export const commands = {
 	exportHistory: (input: ExportHistoryInput) => typedError<string, AppError>(__TAURI_INVOKE("export_history", { input })),
 	listConversations: (input: ListConversationsInput) => typedError<Conversation[], AppError>(__TAURI_INVOKE("list_conversations", { input })),
 	getConversation: (input: ConversationIdInput) => typedError<ConversationThread, AppError>(__TAURI_INVOKE("get_conversation", { input })),
+	listConversationPage: (input: ConversationPageInput) => typedError<ConversationPage, AppError>(__TAURI_INVOKE("list_conversation_page", { input })),
 	/**
 	 * 
 	 *  * WHAT:  Shows a save dialog and writes the text to whatever the user picks.
@@ -75,6 +76,16 @@ export const commands = {
 	 *  
 	 */
 	hideBubble: () => typedError<null, AppError>(__TAURI_INVOKE("hide_bubble")),
+	/**
+	 * 
+	 *  * WHAT:  Closes the chat window: its ×, Escape inside it, and "Close chat" in
+	 *  *        the bubble's menu.
+	 *  * WHY:   Through the overlay owner's hide, the only hide path an overlay has.
+	 *  *        Its open/closed state is not remembered: the chat starts closed at
+	 *  *        every launch.
+	 *  
+	 */
+	closeChat: () => typedError<null, AppError>(__TAURI_INVOKE("close_chat")),
 	/**
 	 * 
 	 *  * WHAT:  "Open Settings" from the bubble's menu: the dashboard, on Settings.
@@ -271,6 +282,22 @@ export type Conversation = {
 	updated_at: number,
 };
 
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ConversationCursor, older_page, feed_cursor
+ *  * WHAT:  Where the next older page of the continuous feed starts: the oldest
+ *  *        conversation already loaded.
+ *  * WHY:   A keyset, not an offset. New dictations arrive at the newest end
+ *  *        while the reader scrolls up; an offset would shift under them and
+ *  *        repeat or skip a dictation. The id breaks ties between equal times.
+ *  * WHERE: Returned inside ConversationPage; sent back by list_conversation_page.
+ *  
+ */
+export type ConversationCursor = {
+	created_at: number,
+	id: ConversationId,
+};
+
 /**  Stable identity of a conversation. */
 export type ConversationId = string;
 
@@ -306,6 +333,26 @@ export type ConversationMessage = {
 	session_id: SessionId | null,
 	language: LanguageCode | null,
 	created_at: number,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ConversationPage, continuous_feed
+ *  * WHAT:  One page of the continuous chat: whole conversations, oldest first,
+ *  *        and the cursor for the page before them (None when this page reaches
+ *  *        the first dictation).
+ *  * WHERE: Built by conversation/page.rs; returned by list_conversation_page.
+ *  
+ */
+export type ConversationPage = {
+	threads: ConversationThread[],
+	older: ConversationCursor | null,
+};
+
+export type ConversationPageInput = {
+	/**  Where the previous page ended; None for the newest page. */
+	before: ConversationCursor | null,
+	limit: number,
 };
 
 /**

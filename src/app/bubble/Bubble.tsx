@@ -1,10 +1,10 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: Bubble, bubble-gestures, bubbleClick, hideBubble,
- *   openSettings, bubble-drag-threshold, bubble-menu
+ *   closeChat, openSettings, bubble-drag-threshold, bubble-menu
  * WHAT:  The floating bubble: the Murmur mark at rest, the live waveform while
  *        recording, the state dot when something needs attention. Click to
- *        start or stop dictation, double-click for the chat window, drag to
- *        move, right-click for its menu.
+ *        start or stop dictation, double-click to open or close the chat
+ *        window, drag to move, right-click for its menu.
  * WHY:   Every decision that matters is made in Rust, and this file only
  *        reports what the pointer did:
  *          - The click count goes to `bubble_click`, whose ClickGate decides
@@ -82,6 +82,7 @@ export function Bubble() {
     void Menu.new({
       items: [
         { id: "hide-bubble", text: "Hide bubble", action: () => void unwrapCommand(commands.hideBubble) },
+        { id: "close-chat", text: "Close chat", action: () => void unwrapCommand(commands.closeChat) },
         { id: "open-settings", text: "Open Settings", action: () => void unwrapCommand(commands.openSettings) },
       ],
     }).then((menu) => menu.popup());

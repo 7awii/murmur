@@ -177,6 +177,12 @@ fn create(app: &AppHandle, def: &'static OverlayDef, db: &Database) -> tauri::Re
  *        the `focusable` ivar from the class, which NSPanel does not have.
  *        hidesOnDeactivate is turned off because NSPanel defaults it to YES —
  *        a panel of an app that is never active would otherwise never show.
+ *        becomesKeyOnlyIfNeeded is turned ON: a click, scroll or text
+ *        selection in the chat must not make the panel the key window. The
+ *        user's log (2026-12-08) showed Murmur frontmost after using the chat,
+ *        and the next paste landed in Murmur instead of their document; the
+ *        paste now also returns to its target app (session/target.rs), so this
+ *        is the first of two guards, not the only one.
  *
  *        KEY-VALUE OBSERVING, measured on macOS 26: by the time build()
  *        returns, the window's class is already NSKVONotifying_TaoWindow —
@@ -242,6 +248,11 @@ fn make_non_activating(window: &WebviewWindow, def: &OverlayDef) {
         }
         ns_window.setStyleMask(ns_window.styleMask() | NSWindowStyleMask::NonactivatingPanel);
         ns_window.setHidesOnDeactivate(false);
+        // SAFETY: the object's class is NSPanel from the line above, so it
+        // answers NSPanel's own selector; main thread, as above.
+        unsafe {
+            let _: () = objc2::msg_send![&*ns_window, setBecomesKeyOnlyIfNeeded: true];
+        }
         tracing::info!(
             overlay = def.label,
             from = %current.name().to_string_lossy(),
@@ -406,6 +417,25 @@ pub struct ExitMotion {
     /// Points moved; positive rises.
     pub travel: f64,
     pub duration_ms: f64,
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: toggle_overlay, overlay_is_visible
+ * WHAT:  Shows an overlay that is hidden, hides one that is showing.
+ * WHY:   The bubble's double-click opens AND closes the chat; deciding by the
+ *        window's own visibility keeps one source of truth for "is it open".
+ *        Only for overlays without an exit animation: during a pill's fade
+ *        is_visible lies (see tray.rs, PILL_SHOWN).
+ * WHERE: ipc/commands/overlays.rs (bubble double-click).
+ */
+pub fn toggle_overlay(app: &AppHandle, key: OverlayKey) {
+    let visible =
+        overlay_window(app, key).is_some_and(|window| window.is_visible().unwrap_or(false));
+    if visible {
+        hide_overlay(app, key, None);
+    } else {
+        show_overlay(app, key);
+    }
 }
 
 /**

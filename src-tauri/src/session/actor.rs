@@ -87,6 +87,9 @@ pub struct SessionActor {
     /// can fire on the EDGE out of capture rather than on arrival at Idle.
     was_capturing: bool,
 
+    /// The app this recording's words go back to, chosen at its start.
+    target: Option<crate::ports::FrontmostApp>,
+
     /**
      * SOURCE OF TRUTH KEYWORDS: pill_visible_edge, pill_show_once
      * WHAT:  Whether the pill was last told to be visible.
@@ -206,6 +209,7 @@ impl SessionActor {
             started_at: None,
             cancel_deadline: None,
             was_capturing: false,
+            target: None,
             pill_visible: false,
             finalize_started: None,
             detected_language: None,
@@ -382,12 +386,20 @@ impl SessionActor {
         ));
         self.detected_language = None;
 
-        let app_bundle_id = self
-            .ctx
-            .ports
-            .injector
-            .frontmost_app()
-            .map(|app| app.bundle_id);
+        // Where the words go back to, decided now — see session/target.rs.
+        let injector = &self.ctx.ports.injector;
+        self.target = crate::session::target::choose_delivery_target(
+            injector.frontmost_app(),
+            injector.last_external_app(),
+        );
+        tracing::info!(
+            target = self
+                .target
+                .as_ref()
+                .map_or("none", |app| app.bundle_id.as_str()),
+            "paste target chosen at the start"
+        );
+        let app_bundle_id = self.target.as_ref().map(|app| app.bundle_id.clone());
 
         // Settings are re-read per session so a rebind or a per-app profile
         // takes effect on the NEXT recording rather than requiring a restart —
@@ -688,6 +700,7 @@ impl SessionActor {
             finalize_started: self.finalize_started.take(),
             heard_nothing_at_all,
             peak_amplitude,
+            target: self.target.take(),
         };
 
         // A fresh recorder for the next recording. Sharing one across

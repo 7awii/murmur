@@ -12,8 +12,12 @@
  */
 
 mod feed;
+mod page;
+mod stack;
 mod thread;
 
+#[cfg(test)]
+mod stack_tests;
 #[cfg(test)]
 mod tests;
 

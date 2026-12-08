@@ -3,7 +3,7 @@
  *   cancel_marker_without_words, conversation_ordering, restart_loads_threads
  * WHAT:  Unit tests of the conversation owner: the feed driven by hand-built
  *        LiveTranscript events, against a real migrated database.
- * WHY:   Each test pins one rule from feed.rs: one live message per session
+ * WHY:   Each test pins one rule from feed.rs: live decodes stack per session
  *        and no row per decode; a cancel leaves a marker with no words; lists
  *        and threads come back in a stable order; and what was persisted
  *        survives a restart while live text does not.
@@ -28,9 +28,9 @@ use super::ConversationFeed;
 
 /// Records the two conversation events; ignores the rest.
 #[derive(Default)]
-struct CapturingSink {
-    conversations: Mutex<Vec<Conversation>>,
-    messages: Mutex<Vec<ConversationMessage>>,
+pub(super) struct CapturingSink {
+    pub(super) conversations: Mutex<Vec<Conversation>>,
+    pub(super) messages: Mutex<Vec<ConversationMessage>>,
 }
 
 impl EventSink for CapturingSink {
@@ -50,7 +50,7 @@ impl EventSink for CapturingSink {
     fn set_cancel_key_active(&self, _active: bool) {}
 }
 
-fn live(session: &SessionId, text: &str) -> LiveTranscript {
+pub(super) fn live(session: &SessionId, text: &str) -> LiveTranscript {
     LiveTranscript {
         session_id: session.clone(),
         text: text.into(),
@@ -60,7 +60,7 @@ fn live(session: &SessionId, text: &str) -> LiveTranscript {
     }
 }
 
-fn last(session: &SessionId, text: &str) -> LiveTranscript {
+pub(super) fn last(session: &SessionId, text: &str) -> LiveTranscript {
     LiveTranscript {
         session_id: session.clone(),
         text: text.into(),
@@ -71,7 +71,7 @@ fn last(session: &SessionId, text: &str) -> LiveTranscript {
 }
 
 /// What delivery does before it publishes the final event: the History row.
-fn deliver_history_row(db: &Database, session: &SessionId, text: &str) -> AppResult<()> {
+pub(super) fn deliver_history_row(db: &Database, session: &SessionId, text: &str) -> AppResult<()> {
     sessions::create_session(
         db,
         &sessions::NewSession {
@@ -101,7 +101,7 @@ fn deliver_history_row(db: &Database, session: &SessionId, text: &str) -> AppRes
 }
 
 /// Every stored message text, raw — to prove no words were written.
-fn stored_texts(db: &Database) -> AppResult<Vec<Option<String>>> {
+pub(super) fn stored_texts(db: &Database) -> AppResult<Vec<Option<String>>> {
     db.with_connection(|conn| {
         let mut stmt = conn.prepare("SELECT text FROM conversation_messages")?;
         let rows = stmt.query_map([], |row| row.get::<_, Option<String>>(0))?;
@@ -109,14 +109,17 @@ fn stored_texts(db: &Database) -> AppResult<Vec<Option<String>>> {
     })
 }
 
-fn only_conversation(db: &Database) -> AppResult<ConversationId> {
+pub(super) fn only_conversation(db: &Database) -> AppResult<ConversationId> {
     let listed = conversations::list_conversations(db, 10)?;
     assert_eq!(listed.len(), 1, "one session must make exactly one conversation");
     Ok(listed[0].id.clone())
 }
 
+/// Was "one live message updated in place": that rewrite on every pause is
+/// what the user read as their words disappearing. Each decode now stacks;
+/// see stack_tests.rs for the segment rules.
 #[test]
-fn live_updates_one_message_in_place_then_the_final_persists_one_message() -> AppResult<()> {
+fn live_decodes_stack_then_the_final_settles_them_in_place() -> AppResult<()> {
     let db = Database::open_in_memory()?;
     let sink = CapturingSink::default();
     let feed = ConversationFeed::new();
@@ -126,29 +129,49 @@ fn live_updates_one_message_in_place_then_the_final_persists_one_message() -> Ap
     feed.observe(&db, &sink, &live(&session, "hello world"));
 
     let id = only_conversation(&db)?;
-    assert!(stored_texts(&db)?.is_empty(), "a decode must not write a message row");
+    assert!(
+        stored_texts(&db)?.is_empty(),
+        "a decode must not write a message row"
+    );
     let thread = feed.thread(&db, &id)?.expect("thread");
-    assert_eq!(thread.messages.len(), 1, "one live message per session");
-    assert_eq!(thread.messages[0].kind, MessageKind::TranscriptLive);
-    assert_eq!(thread.messages[0].text, "hello world");
-    let live_id = thread.messages[0].id.clone();
+    assert_eq!(thread.messages.len(), 2, "one live message per decode");
+    assert!(thread
+        .messages
+        .iter()
+        .all(|m| m.kind == MessageKind::TranscriptLive));
+    let live_ids: Vec<MessageId> = thread.messages.iter().map(|m| m.id.clone()).collect();
 
-    deliver_history_row(&db, &session, "Hello world.")?;
-    feed.observe(&db, &sink, &last(&session, "Hello world."));
+    deliver_history_row(&db, &session, "hello world")?;
+    feed.observe(&db, &sink, &last(&session, "hello world"));
 
     let thread = feed.thread(&db, &id)?.expect("thread");
-    assert_eq!(thread.messages.len(), 1, "the final replaces the live message");
-    let message = &thread.messages[0];
-    assert_eq!(message.kind, MessageKind::TranscriptFinal);
-    assert_eq!(message.text, "Hello world.", "read back from the History row");
-    assert_eq!(message.id, live_id, "the bubble keeps its id when it becomes final");
-    assert_eq!(stored_texts(&db)?, vec![None], "the words are not stored twice");
+    assert_eq!(
+        thread.messages.len(),
+        2,
+        "the finals replace the live messages"
+    );
+    assert!(thread
+        .messages
+        .iter()
+        .all(|m| m.kind == MessageKind::TranscriptFinal));
+    let ids: Vec<MessageId> = thread.messages.iter().map(|m| m.id.clone()).collect();
+    assert_eq!(
+        ids, live_ids,
+        "each bubble keeps its id when it becomes final"
+    );
+    let joined: String = thread.messages.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(joined, "hello world", "read back from the History row");
+    assert_eq!(
+        stored_texts(&db)?,
+        vec![None, None],
+        "the words are not stored twice"
+    );
 
     let emitted = sink.messages.lock().clone();
-    assert_eq!(emitted.len(), 3);
-    assert!(emitted.iter().all(|m| m.id == live_id), "every upsert targets one message");
-    assert_eq!(emitted[2].kind, MessageKind::TranscriptFinal);
-    assert_eq!(emitted[2].text, "Hello world.");
+    assert!(
+        emitted.iter().all(|m| live_ids.contains(&m.id)),
+        "every upsert targets a stacked bubble"
+    );
     Ok(())
 }
 
@@ -226,6 +249,7 @@ fn conversations_list_newest_updated_first_and_messages_oldest_first() -> AppRes
                 session_id: None,
                 language: None,
                 created_at,
+                span: None,
             },
         )?;
     }
