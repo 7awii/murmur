@@ -130,10 +130,12 @@ fn create(app: &AppHandle, def: &'static OverlayDef, db: &Database) -> tauri::Re
     if !def.accepts_clicks {
         let _ = window.set_ignore_cursor_events(true);
     }
-    apply_glass(&window, def);
+    // The class swap comes FIRST, before anything else attaches to the window:
+    // see make_non_activating on key-value observing.
     if def.non_activating {
         make_non_activating(&window, def);
     }
+    apply_glass(&window, def);
     apply_float(&window);
     if def.draggable {
         remember_moves(&window, def, db.clone());
@@ -175,6 +177,21 @@ fn create(app: &AppHandle, def: &'static OverlayDef, db: &Database) -> tauri::Re
  *        the `focusable` ivar from the class, which NSPanel does not have.
  *        hidesOnDeactivate is turned off because NSPanel defaults it to YES —
  *        a panel of an app that is never active would otherwise never show.
+ *
+ *        KEY-VALUE OBSERVING, measured on macOS 26: by the time build()
+ *        returns, the window's class is already NSKVONotifying_TaoWindow —
+ *        AppKit/WebKit observe three of its key paths (_windowLayerContext,
+ *        contentLayoutRect, titlebarAppearsTransparent). The swap replaces
+ *        that KVO subclass too, so those observers stop being notified. For
+ *        an overlay that is borderless, fixed-size and never changes its
+ *        titlebar, contentLayoutRect and titlebarAppearsTransparent cannot
+ *        change, so nothing is lost. _windowLayerContext CAN change when a
+ *        window moves to a display with a different graphics context; on a
+ *        multi-display setup the overlay's webview may then not be told.
+ *        Unverified (one display here); the observers are logged at creation
+ *        so a report can be checked against them. The swap runs as early as
+ *        possible — before the glass — but the KVO subclass is installed
+ *        inside Tauri's build(), before any code of ours can run.
  * WHERE: create, for every entry that declares `non_activating`.
  */
 fn make_non_activating(window: &WebviewWindow, def: &OverlayDef) {
@@ -190,6 +207,20 @@ fn make_non_activating(window: &WebviewWindow, def: &OverlayDef) {
         };
         let current = ns_window.class();
         let panel = NSPanel::class();
+        // Who is key-value observing this window, logged so the class swap's
+        // effect on them is on record (see the WHY above).
+        // SAFETY: observationInfo and description are NSObject API; a null
+        // pointer (no observers) is checked before use.
+        let observers = unsafe {
+            let info: *mut AnyObject = objc2::msg_send![&*ns_window, observationInfo];
+            if info.is_null() {
+                String::from("none")
+            } else {
+                let text: *mut objc2_foundation::NSString = objc2::msg_send![info, description];
+                text.as_ref().map(|t| t.to_string()).unwrap_or_default()
+            }
+        };
+        tracing::info!(overlay = def.label, %observers, "key-value observers before the class swap");
         if panel.instance_size() > current.instance_size() {
             tracing::warn!(
                 overlay = def.label,
