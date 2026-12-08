@@ -1,0 +1,66 @@
+/**
+ * SOURCE OF TRUTH KEYWORDS: MessageBubble, MessageBubbleProps, TONE_FOR_KIND,
+ *   MessageKind, copy-transcript, cancelled-marker
+ * WHAT:  Draws one ConversationMessage as a ChatBubble: the tone by its kind,
+ *        a listening dot while live, a Copy button with a check while final,
+ *        and a wordless marker when cancelled.
+ * WHY:   The kind-to-look mapping is one Record so a new MessageKind fails
+ *        the type check here instead of rendering as nothing. Cancelled shows
+ *        no text even if some arrived — Escape means gone, and the feed already
+ *        dropped it. Copy goes through useCopyText (the copy_text command):
+ *        this window never takes focus, so the web clipboard would refuse it.
+ * WHERE: The renderMessage slot of ChatThread in src/app/chat/Chat.tsx.
+ */
+
+import { Check, Copy } from "lucide-react";
+import type { ConversationMessage, MessageKind } from "@/lib/bindings";
+import { ChatBubble, ListeningIndicator, type ChatBubbleTone } from "@/components/global";
+
+const TONE_FOR_KIND: Readonly<Record<MessageKind, ChatBubbleTone>> = {
+  TRANSCRIPT_LIVE: "live",
+  TRANSCRIPT_FINAL: "final",
+  TRANSCRIPT_CANCELLED: "cancelled",
+  USER: "user",
+  AI: "ai",
+};
+
+export interface MessageBubbleProps {
+  message: ConversationMessage;
+  copied: boolean;
+  onCopy: (message: ConversationMessage) => void;
+}
+
+export function MessageBubble({ message, copied, onCopy }: MessageBubbleProps) {
+  const tone = TONE_FOR_KIND[message.kind];
+
+  if (tone === "cancelled") return <ChatBubble tone="cancelled">Cancelled — nothing was kept</ChatBubble>;
+
+  if (tone === "live") {
+    return (
+      <ChatBubble tone="live" indicator={<ListeningIndicator label="Listening" />}>
+        {message.text.length > 0 ? message.text : "Listening…"}
+      </ChatBubble>
+    );
+  }
+
+  const canCopy = message.text.length > 0;
+  return (
+    <ChatBubble
+      tone={tone}
+      actions={
+        canCopy ? (
+          <button
+            type="button"
+            aria-label={copied ? "Copied" : "Copy transcript"}
+            onClick={() => onCopy(message)}
+            className="rounded-input p-1 text-text-secondary transition-colors hover:bg-sunken hover:text-text-primary"
+          >
+            {copied ? <Check className="size-4 text-success" /> : <Copy className="size-4" />}
+          </button>
+        ) : null
+      }
+    >
+      {message.text}
+    </ChatBubble>
+  );
+}
