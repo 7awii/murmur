@@ -2717,7 +2717,7 @@ dependencies = [
 
 [[package]]
 name = "murmur"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "arboard",
  "async-trait",
