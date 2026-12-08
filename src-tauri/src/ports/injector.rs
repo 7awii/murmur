@@ -16,16 +16,21 @@ use crate::error::AppResult;
 use crate::types::DeliveryKind;
 
 /**
- * SOURCE OF TRUTH KEYWORDS: FrontmostApp
- * WHAT:  Which application had focus when a session started.
- * WHY:   Drives per-app profiles, and is recorded on the session row so history
- *        can show where a transcript went.
- * WHERE: Sampled at session start by adapters/macos.
+ * SOURCE OF TRUTH KEYWORDS: FrontmostApp, is_self
+ * WHAT:  An application that had focus: at session start, or most recently
+ *        before Murmur itself took it.
+ * WHY:   Drives per-app profiles, is recorded on the session row so history
+ *        can show where a transcript went, and names the app the paste goes
+ *        back to. `is_self` is decided by the adapter (process identity, not a
+ *        bundle-id string, so a dev build counts too): Murmur's own windows are
+ *        never a paste target.
+ * WHERE: Sampled by adapters/macos; chosen between by session/target.rs.
  */
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrontmostApp {
     pub bundle_id: String,
     pub name: String,
+    pub is_self: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -69,6 +74,16 @@ pub struct InjectionRequest {
      */
     pub paste_delay_ms: u64,
     pub clipboard_restore_delay_ms: u64,
+    /**
+     * SOURCE OF TRUTH KEYWORDS: paste_target
+     * The app the words go back to: the one the user was in when the
+     * recording started (session/target.rs). The adapter brings it to the
+     * front before pasting, because by the time the text is ready the user may
+     * have clicked elsewhere — or Murmur's own window may be in front, and a
+     * paste there lands in Murmur. None: nothing to return to, so the text
+     * stays on the clipboard rather than being pasted into whatever is front.
+     */
+    pub target: Option<FrontmostApp>,
 }
 
 #[derive(Debug, Clone)]
@@ -99,6 +114,9 @@ pub trait TextInjector: Send + Sync {
     fn can_inject(&self) -> bool;
 
     fn frontmost_app(&self) -> Option<FrontmostApp>;
+
+    /// The most recent app other than Murmur that had focus, if any.
+    fn last_external_app(&self) -> Option<FrontmostApp>;
 
     /// Write to the clipboard and, if permitted, paste. Never returns Err for a
     /// missing permission — that is a clipboard-only outcome.

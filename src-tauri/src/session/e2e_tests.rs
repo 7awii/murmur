@@ -134,7 +134,11 @@ impl TextInjector for CapturingInjector {
         Some(FrontmostApp {
             bundle_id: "com.apple.Terminal".into(),
             name: "Terminal".into(),
+            is_self: false,
         })
+    }
+    fn last_external_app(&self) -> Option<FrontmostApp> {
+        None
     }
     fn deliver(&self, request: &InjectionRequest) -> AppResult<InjectionOutcome> {
         *self.delivered.lock() = Some(request.text.clone());

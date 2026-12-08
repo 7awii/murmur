@@ -73,6 +73,9 @@ pub struct PendingDelivery {
      */
     pub heard_nothing_at_all: bool,
     pub peak_amplitude: f32,
+    /// The app the words are pasted back into, chosen at the start
+    /// (session/target.rs).
+    pub target: Option<crate::ports::FrontmostApp>,
 }
 
 /// A recording with everything decoded, queued for its turn to be delivered.
@@ -117,6 +120,7 @@ async fn deliver(ctx: &SessionContext, pending: PendingDelivery) {
         finalize_started,
         heard_nothing_at_all,
         peak_amplitude,
+        target,
     } = pending;
 
     let raw = {
@@ -174,6 +178,7 @@ async fn deliver(ctx: &SessionContext, pending: PendingDelivery) {
             restore_clipboard: settings.restore_clipboard,
             paste_delay_ms: settings.paste_delay_ms,
             clipboard_restore_delay_ms: settings.clipboard_restore_delay_ms,
+            target,
         })
     };
 

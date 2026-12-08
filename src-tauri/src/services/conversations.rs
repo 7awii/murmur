@@ -1,20 +1,22 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: create_conversation, touch_conversation,
- *   get_conversation, list_conversations, row_to_conversation
+ *   get_conversation, list_conversations, list_conversations_before,
+ *   row_to_conversation
  * WHAT:  Pure SQLite access to the conversations table. One verb per function.
  * WHY:   No rules here — when a conversation is created or touched is decided
  *        by conversation/feed.rs. Keeping this table's SQL in one file is what
  *        lets the feed and the IPC commands share it without either inheriting
  *        the other's decisions.
  * WHERE: Called by conversation/feed.rs (create, touch) and
- *        conversation/thread.rs (get, list).
+ *        conversation/thread.rs (get, list) and conversation/page.rs
+ *        (list_conversations_before, create for the History backfill).
  */
 
 use rusqlite::{params, Row};
 
 use crate::db::Database;
 use crate::error::AppResult;
-use crate::types::{Conversation, ConversationId, ConversationKind};
+use crate::types::{Conversation, ConversationCursor, ConversationId, ConversationKind};
 
 pub fn create_conversation(db: &Database, conversation: &Conversation) -> AppResult<()> {
     db.with_connection(|conn| {
@@ -63,6 +65,37 @@ pub fn list_conversations(db: &Database, limit: i64) -> AppResult<Vec<Conversati
             "{SELECT_COLUMNS} ORDER BY updated_at DESC, rowid DESC LIMIT ?1"
         ))?;
         let rows = stmt.query_map(params![limit], row_to_conversation)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    })
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: list_conversations_before, keyset_page
+ * WHAT:  Up to `limit` conversations created before `before` (or the newest
+ *        when None), newest first.
+ * WHY:   Keyset on (created_at, id) — the order the continuous feed reads in —
+ *        so a dictation arriving while the reader pages back cannot shift the
+ *        page boundary.
+ */
+pub fn list_conversations_before(
+    db: &Database,
+    before: Option<&ConversationCursor>,
+    limit: i64,
+) -> AppResult<Vec<Conversation>> {
+    db.with_connection(|conn| {
+        let (created_at, id) = match before {
+            Some(cursor) => (cursor.created_at, cursor.id.as_str().to_string()),
+            None => (i64::MAX, String::new()),
+        };
+        let mut stmt = conn.prepare(&format!(
+            "{SELECT_COLUMNS}
+              WHERE created_at < ?1 OR (created_at = ?1 AND id < ?2) OR ?3
+              ORDER BY created_at DESC, id DESC LIMIT ?4"
+        ))?;
+        let rows = stmt.query_map(
+            params![created_at, id, before.is_none(), limit],
+            row_to_conversation,
+        )?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     })
 }
