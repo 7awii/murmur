@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: AppState, CommandContext, Ports, SessionHandle,
- *   InflightGuard, correlation_id
+ *   InflightGuard, correlation_id, conversations
  * WHAT:  The application state every IPC command is handed, and the guard that
  *        makes a capability non-reentrant.
  * WHY:   Ports are held as trait objects rather than concrete adapters, so the
@@ -22,6 +22,7 @@ use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
 use crate::config::AppPaths;
+use crate::conversation::ConversationFeed;
 use crate::db::Database;
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::ports::{
@@ -165,6 +166,9 @@ pub struct AppState {
      * WHERE: Set in bootstrap setup; read by list_models / get_model_status.
      */
     pub active_model: ModelId,
+    /// The conversation owner's in-memory side. The same Arc the session
+    /// context holds, so a thread read here includes the live message.
+    pub conversations: Arc<ConversationFeed>,
 }
 
 impl AppState {
@@ -185,6 +189,7 @@ impl AppState {
             app,
             inflight: Arc::new(Mutex::new(HashSet::new())),
             published_state: Arc::new(Mutex::new(SessionState::Idle)),
+            conversations: Arc::new(ConversationFeed::new()),
         }
     }
 
@@ -221,6 +226,7 @@ impl AppState {
             ports: self.ports.clone(),
             session: self.session.clone(),
             published_state: Arc::clone(&self.published_state),
+            conversations: Arc::clone(&self.conversations),
         }
     }
 
@@ -280,6 +286,7 @@ pub struct SessionContext {
     pub ports: Ports,
     pub session: SessionHandle,
     published_state: Arc<Mutex<SessionState>>,
+    pub conversations: Arc<ConversationFeed>,
 }
 
 impl SessionContext {
@@ -290,6 +297,7 @@ impl SessionContext {
             ports,
             session,
             published_state: Arc::new(Mutex::new(SessionState::Idle)),
+            conversations: Arc::new(ConversationFeed::new()),
         }
     }
 
@@ -308,6 +316,7 @@ impl SessionContext {
             db: &self.db,
             enhancer: self.ports.enhancer.as_ref(),
             events: self.ports.events.as_ref(),
+            conversations: &self.conversations,
         }
     }
 }

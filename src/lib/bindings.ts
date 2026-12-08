@@ -20,6 +20,8 @@ export const commands = {
 	clearHistory: () => typedError<number, AppError>(__TAURI_INVOKE("clear_history")),
 	purgeHistory: (input: PurgeHistoryInput) => typedError<number, AppError>(__TAURI_INVOKE("purge_history", { input })),
 	exportHistory: (input: ExportHistoryInput) => typedError<string, AppError>(__TAURI_INVOKE("export_history", { input })),
+	listConversations: (input: ListConversationsInput) => typedError<Conversation[], AppError>(__TAURI_INVOKE("list_conversations", { input })),
+	getConversation: (input: ConversationIdInput) => typedError<ConversationThread, AppError>(__TAURI_INVOKE("get_conversation", { input })),
 	/**
 	 * 
 	 *  * WHAT:  Shows a save dialog and writes the text to whatever the user picks.
@@ -71,6 +73,8 @@ export const commands = {
 /** Events */
 export const events = {
 	audioLevelChanged: makeEvent<AudioLevelChanged>("audio-level-changed"),
+	conversationUpdated: makeEvent<ConversationUpdated>("conversation-updated"),
+	messageUpserted: makeEvent<MessageUpserted>("message-upserted"),
 	modelDownloadProgress: makeEvent<ModelDownloadProgress>("model-download-progress"),
 	modelStateChanged: makeEvent<ModelStateChanged>("model-state-changed"),
 	onboardingProgress: makeEvent<OnboardingProgress>("onboarding-progress"),
@@ -191,7 +195,9 @@ export type CapabilityKey =
 /**  The core loop: hotkey, record, transcribe, deliver. */
 "DICTATION" | "HISTORY" | "STATS" | "DICTIONARY" | "MODELS" | "SETTINGS" | "ONBOARDING" | "UPDATES" | 
 /**  A page that exists to say there is nothing to pay for. */
-"BILLING";
+"BILLING" | 
+/**  Threads of dictations — and later meetings and AI replies. */
+"CONVERSATIONS";
 
 /**
  * 
@@ -213,6 +219,86 @@ export type ChoiceSource = "INPUT_DEVICES" | "MODELS" |
  *  the UI offering Hindi on an engine that cannot speak it.
  */
 "LANGUAGES";
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: Conversation
+ *  * WHAT:  One thread. Timestamps are epoch milliseconds.
+ *  * WHERE: Listed newest-updated first by list_conversations.
+ *  
+ */
+export type Conversation = {
+	id: ConversationId,
+	kind: ConversationKind,
+	title: string,
+	created_at: number,
+	updated_at: number,
+};
+
+/**  Stable identity of a conversation. */
+export type ConversationId = string;
+
+export type ConversationIdInput = {
+	id: ConversationId,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ConversationKind, default_title
+ *  * WHAT:  What started a conversation.
+ *  * WHY:   Meeting is declared now, unused, so the stored column and the
+ *  *        generated TypeScript union already have room for it.
+ *  * WHERE: The `kind` column on conversations.
+ *  
+ */
+export type ConversationKind = "DICTATION" | "MEETING";
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ConversationMessage
+ *  * WHAT:  One message in a thread, as a view renders it.
+ *  * WHY:   `text` is always the resolved text: for a final transcript it is read
+ *  *        from the History row named by `session_id`, never stored twice.
+ *  * WHERE: Pushed by MessageUpserted; returned inside ConversationThread.
+ *  
+ */
+export type ConversationMessage = {
+	id: MessageId,
+	conversation_id: ConversationId,
+	kind: MessageKind,
+	text: string,
+	session_id: SessionId | null,
+	language: LanguageCode | null,
+	created_at: number,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ConversationThread
+ *  * WHAT:  A conversation and its messages, oldest first.
+ *  * WHERE: Returned by get_conversation.
+ *  
+ */
+export type ConversationThread = {
+	conversation: Conversation,
+	messages: ConversationMessage[],
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ConversationUpdated
+ *  * WHAT:  A conversation was created, or its updated_at moved because a message
+ *  *        was persisted in it.
+ *  * WHY:   Wraps the domain type, like TranscriptUpdated, so the fields have one
+ *  *        owner in types/conversation.rs. A conversation list redraws from this
+ *  *        instead of re-fetching.
+ *  * WHERE: Emitted by adapters/events.rs for conversation/feed.rs; consumed by
+ *  *        src/lib/use-conversations.ts.
+ *  
+ */
+export type ConversationUpdated = {
+	conversation: Conversation,
+};
 
 export type CopyTextInput = {
 	text: string,
@@ -512,6 +598,10 @@ export type LatencySummary = {
 	sample_count: number,
 };
 
+export type ListConversationsInput = {
+	limit: number,
+};
+
 export type ListHistoryInput = {
 	limit: number,
 	offset: number,
@@ -566,6 +656,41 @@ export type MatchKind =
 "WORD_CASE_SENSITIVE" | 
 /**  Anywhere in the text. Powerful and easy to get wrong. */
 "SUBSTRING";
+
+/**
+ *  Stable identity of a message. A live message keeps its id when it becomes
+ *  final, so a view replaces the bubble rather than adding a second one.
+ */
+export type MessageId = string;
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: MessageKind, TranscriptLive, TranscriptFinal,
+ *  *   TranscriptCancelled
+ *  * WHAT:  What a message is.
+ *  * WHY:   TranscriptLive is never stored — it lives in memory while a session
+ *  *        is decoding. TranscriptCancelled is a marker with NO words: the
+ *  *        session ended without delivering (Escape, a failure, or silence), and
+ *  *        Escape means gone. User and Ai are declared for the replies to come.
+ *  * WHERE: The `kind` column on conversation_messages.
+ *  
+ */
+export type MessageKind = "TRANSCRIPT_LIVE" | "TRANSCRIPT_FINAL" | "TRANSCRIPT_CANCELLED" | "USER" | "AI";
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: MessageUpserted
+ *  * WHAT:  A message was added to a conversation or replaced in place.
+ *  * WHY:   Upsert, not append: a live message is re-sent with the same id after
+ *  *        every decode and once more when it becomes final or cancelled, so a
+ *  *        view replaces by id and never holds two bubbles for one recording.
+ *  * WHERE: Emitted by adapters/events.rs for conversation/feed.rs; consumed by
+ *  *        src/lib/use-conversations.ts.
+ *  
+ */
+export type MessageUpserted = {
+	message: ConversationMessage,
+};
 
 /**
  * 

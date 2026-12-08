@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: commands, session, history, settings, stats,
- *   dictionary, models, system, updates
+ *   dictionary, models, system, updates, conversations
  * WHAT:  Barrel for the IPC command handlers, one module per capability.
  * WHY:   Every function here is thin on purpose. If a handler starts checking
  *        permissions, validating input by hand, or mapping errors, that work
@@ -9,6 +9,7 @@
  * WHERE: Collected into the specta builder in lib.rs.
  */
 
+pub mod conversations;
 pub mod dictionary;
 pub mod engine;
 pub mod files;

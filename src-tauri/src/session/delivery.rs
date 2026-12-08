@@ -203,7 +203,6 @@ async fn deliver(ctx: &SessionContext, pending: PendingDelivery) {
     }
 
     let word_count = final_text.split_whitespace().count() as u32;
-    ctx.live_text().publish_final(&session_id, final_text.clone(), language.clone());
     ctx.ports.events.transcript_delivered(word_count, delivery);
 
     // NO SOUND HERE, deliberately. The stop chime plays the instant capture
@@ -218,8 +217,12 @@ async fn deliver(ctx: &SessionContext, pending: PendingDelivery) {
         &latency,
         Outcome::delivered(delivery),
         started_at,
-        Some((raw, final_text, language)),
+        Some((raw, final_text.clone(), language.clone())),
     );
+    // After persist, not before: the conversation feed links a final message
+    // to this History row instead of copying its words, so the row has to
+    // exist by the time anyone hears the session ended (conversation/feed.rs).
+    ctx.live_text().publish_final(&session_id, final_text, language);
 }
 
 /**

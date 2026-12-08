@@ -1,6 +1,7 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: EventSink, session_state_changed, audio_level,
- *   set_pill_visible, NullEventSink, transcript_updated
+ *   set_pill_visible, NullEventSink, transcript_updated, conversation_updated,
+ *   message_upserted
  * WHAT:  The trait the domain uses to push state outward.
  * WHY:   Two reasons, and the first is a rule this codebase enforces on
  *        everything else:
@@ -26,7 +27,8 @@
  */
 
 use crate::types::{
-    AudioLevel, DownloadProgress, LiveTranscript, ModelId, ModelState, SessionState,
+    AudioLevel, Conversation, ConversationMessage, DownloadProgress, LiveTranscript, ModelId,
+    ModelState, SessionState,
 };
 
 pub trait EventSink: Send + Sync {
@@ -43,6 +45,14 @@ pub trait EventSink: Send + Sync {
     /// The committed text of a session changed, or the session ended. See
     /// types::LiveTranscript for the snapshot and final-event contract.
     fn transcript_updated(&self, transcript: &LiveTranscript);
+
+    /// A conversation was created or its updated_at moved. See
+    /// ipc::events::ConversationUpdated.
+    fn conversation_updated(&self, conversation: &Conversation);
+
+    /// A message was added or changed in place. See
+    /// ipc::events::MessageUpserted.
+    fn message_upserted(&self, message: &ConversationMessage);
 
     fn set_pill_visible(&self, visible: bool);
 
@@ -91,6 +101,8 @@ impl EventSink for NullEventSink {
     fn audio_level(&self, _level: AudioLevel) {}
     fn transcript_delivered(&self, _word_count: u32, _delivery: crate::types::DeliveryKind) {}
     fn transcript_updated(&self, _transcript: &LiveTranscript) {}
+    fn conversation_updated(&self, _conversation: &Conversation) {}
+    fn message_upserted(&self, _message: &ConversationMessage) {}
 
     fn set_pill_visible(&self, _visible: bool) {}
     fn download_progress(&self, _progress: DownloadProgress) {}

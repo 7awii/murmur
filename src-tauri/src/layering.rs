@@ -47,7 +47,7 @@ const LAYER_ORDER: &[&[&str]] = &[
     // The source of truth, which reads ports to describe what features need.
     &["registry"],
     // Domain.
-    &["pipeline", "services", "session"],
+    &["conversation", "pipeline", "services", "session"],
     // Boundary: allowed to see everything.
     &["bootstrap", "ipc", "tray"],
 ];
