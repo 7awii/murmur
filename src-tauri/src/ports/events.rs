@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: EventSink, session_state_changed, audio_level,
- *   set_pill_visible, NullEventSink
+ *   set_pill_visible, NullEventSink, transcript_updated
  * WHAT:  The trait the domain uses to push state outward.
  * WHY:   Two reasons, and the first is a rule this codebase enforces on
  *        everything else:
@@ -25,7 +25,9 @@
  *        the end-to-end tests. Consumed by session/actor.rs.
  */
 
-use crate::types::{AudioLevel, DownloadProgress, ModelId, ModelState, SessionState};
+use crate::types::{
+    AudioLevel, DownloadProgress, LiveTranscript, ModelId, ModelState, SessionState,
+};
 
 pub trait EventSink: Send + Sync {
     /// The recording state changed. The pill renders exactly this.
@@ -37,6 +39,10 @@ pub trait EventSink: Send + Sync {
     /// Show or hide the pill overlay.
     /// A recording's text reached the user. See ipc::events::TranscriptDelivered.
     fn transcript_delivered(&self, word_count: u32, delivery: crate::types::DeliveryKind);
+
+    /// The committed text of a session changed, or the session ended. See
+    /// types::LiveTranscript for the snapshot and final-event contract.
+    fn transcript_updated(&self, transcript: &LiveTranscript);
 
     fn set_pill_visible(&self, visible: bool);
 
@@ -84,6 +90,7 @@ impl EventSink for NullEventSink {
     fn session_state_changed(&self, _state: &SessionState) {}
     fn audio_level(&self, _level: AudioLevel) {}
     fn transcript_delivered(&self, _word_count: u32, _delivery: crate::types::DeliveryKind) {}
+    fn transcript_updated(&self, _transcript: &LiveTranscript) {}
 
     fn set_pill_visible(&self, _visible: bool) {}
     fn download_progress(&self, _progress: DownloadProgress) {}

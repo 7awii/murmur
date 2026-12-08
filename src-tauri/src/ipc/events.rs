@@ -1,6 +1,7 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: SessionStateChanged, AudioLevelChanged,
- *   ModelDownloadProgress, OnboardingProgress, emit_state, TypedEvent
+ *   ModelDownloadProgress, OnboardingProgress, emit_state, TypedEvent,
+ *   TranscriptUpdated
  * WHAT:  Every event Rust pushes to the frontend, as typed structs.
  * WHY:   Rust owns domain state and PUSHES it. The frontend never polls and
  *        never keeps a second copy — so the pill cannot show a state the
@@ -17,7 +18,9 @@ use specta::Type;
 use tauri_specta::Event;
 
 use crate::ipc::commands::system::PermissionReport;
-use crate::types::{AudioLevel, DeliveryKind, DownloadProgress, ModelId, ModelState, SessionState};
+use crate::types::{
+    AudioLevel, DeliveryKind, DownloadProgress, LiveTranscript, ModelId, ModelState, SessionState,
+};
 
 /// The pill's entire input. Emitted on every transition.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
@@ -46,6 +49,23 @@ pub struct SessionStateChanged {
 pub struct TranscriptDelivered {
     pub word_count: u32,
     pub delivery: DeliveryKind,
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: TranscriptUpdated, live_transcript_event
+ * WHAT:  The live text of a session: a snapshot after every decode, then one
+ *        final event when the session ends.
+ * WHY:   Wraps the domain type rather than repeating its fields, the same way
+ *        SessionStateChanged wraps SessionState — the port cannot import this
+ *        file (it sits below ipc/), so the fields have one owner in types/ and
+ *        this is only the channel name. The final-event contract is documented
+ *        on types::LiveTranscript.
+ * WHERE: Emitted by adapters/events.rs for session/live_transcript.rs;
+ *        consumed by src/lib/use-live-transcript.ts.
+ */
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+pub struct TranscriptUpdated {
+    pub transcript: LiveTranscript,
 }
 
 /**

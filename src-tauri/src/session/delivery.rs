@@ -35,9 +35,9 @@ use crate::error::AppError;
 use crate::ipc::context::SessionContext;
 use crate::pipeline::assembler::Assembler;
 use crate::ports::injector::InjectionRequest;
-use crate::ports::enhancer::EnhanceContext;
 use crate::services;
 use crate::session::machine::SessionEvent;
+use crate::session::live_transcript;
 use crate::session::settings_view::SessionSettings;
 use crate::telemetry::latency::{now_ms, LatencyRecorder};
 use crate::types::{
@@ -143,6 +143,7 @@ async fn deliver(ctx: &SessionContext, pending: PendingDelivery) {
                 started_at,
                 None,
             );
+            ctx.live_text().publish_discarded(&session_id);
             return;
         }
 
@@ -154,38 +155,15 @@ async fn deliver(ctx: &SessionContext, pending: PendingDelivery) {
             started_at,
             None,
         );
+        ctx.live_text().publish_discarded(&session_id);
         return;
     }
 
-    let language = assembler
-        .language()
-        .map(|l| LanguageCode(l.to_string()))
-        .or(detected_language);
-
-    let dictionary = services::dictionary::enabled_entries(&ctx.db).unwrap_or_default();
-
-    let context = EnhanceContext {
-        language: language.clone(),
-        dictionary,
-        strip_fillers: settings.strip_fillers,
-        expand_spoken_commands: settings.spoken_commands,
-        normalise_punctuation: settings.normalise_punctuation,
-        capitalise_sentences: settings.capitalise_sentences,
-        apply_corrections: settings.apply_corrections,
-    };
+    let language = live_transcript::resolve_language(&assembler, detected_language.as_ref());
 
     let final_text = {
         let _timer = latency.stage_timer(LatencyStage::Enhance);
-        ctx.ports
-            .enhancer
-            .enhance(&raw, &context)
-            .unwrap_or_else(|err| {
-                // Enhancement is polish. If it fails the words are still
-                // correct, and shipping the raw transcript beats shipping
-                // nothing.
-                tracing::warn!(error = %err, "enhancement failed; delivering raw text");
-                raw.clone()
-            })
+        ctx.live_text().render_text(&raw, &settings, language.clone())
     };
 
     let outcome = {
@@ -225,6 +203,7 @@ async fn deliver(ctx: &SessionContext, pending: PendingDelivery) {
     }
 
     let word_count = final_text.split_whitespace().count() as u32;
+    ctx.live_text().publish_final(&session_id, final_text.clone(), language.clone());
     ctx.ports.events.transcript_delivered(word_count, delivery);
 
     // NO SOUND HERE, deliberately. The stop chime plays the instant capture
