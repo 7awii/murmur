@@ -1,7 +1,7 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: global.css, tailwind-theme, material-pill,
  *   material-panel, material-elevated, glass-noise, focus-ring, hairline,
- *   hairline-r, mark-bars, color-sunken-strong, transparent-body,
+ *   hairline-r, mark-bars, color-sunken-strong, transparent-body, words-fade-start,
  *   prefers-reduced-motion, prefers-reduced-transparency
  * WHAT:  The Tailwind v4 entry point. Imports the tokens, maps them into the
  *        Tailwind theme so every token is reachable as a utility, defines the
@@ -367,6 +367,26 @@
   syntax: "<length>";
   inherits: false;
   initial-value: 0px;
+}
+
+/*
+ * SOURCE OF TRUTH KEYWORDS: words-fade-start, pill-words-fade, rtl-fade
+ * WHAT:  Dissolves a line's START edge over --pill-words-fade: the left in
+ *        left-to-right text, the right in right-to-left text.
+ * WHY:   A mask, like scroll-fade, because the pill is transparent glass and a
+ *        painted gradient would be a grey slab on it. Keyed on :dir(), not a
+ *        prop, so dir="auto" decides from the words themselves — an Arabic
+ *        sentence fades where it begins, the same as an English one.
+ * WHERE: components/global/live-words.
+ */
+@utility words-fade-start {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--pill-words-fade));
+  mask-image: linear-gradient(to right, transparent 0, #000 var(--pill-words-fade));
+
+  &:dir(rtl) {
+    -webkit-mask-image: linear-gradient(to left, transparent 0, #000 var(--pill-words-fade));
+    mask-image: linear-gradient(to left, transparent 0, #000 var(--pill-words-fade));
+  }
 }
 
 @utility scroll-fade {
