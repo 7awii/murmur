@@ -100,10 +100,14 @@ impl CatalogEntry {
  *        not stored.
  * WHY:   `relative_cost` is what lets one measured realtime factor (of the
  *        model that is loaded) predict every other model's speed, so the
- *        recommendation never needs a model-name match. The ratios follow the
- *        encoder work of each architecture (layers x width², which dominates a
- *        dictation-length decode); Medium against Small was checked on an
- *        Intel i9 — see the ticket #19 numbers in docs/03 §9 if recorded.
+ *        recommendation never needs a model-name match. Measured, not taken
+ *        from a datasheet: on an Intel i9-9880H (6 threads, CPU decode) the
+ *        engine's probe read Small 4.71x and Medium 1.39x, a ratio of 3.4.
+ *        Large against the 0.38-0.77x measured for it on an i9 (see
+ *        is_slow_hardware) is 6.1-12.4; 8.0 leans high on purpose, because
+ *        overstating a cost only ever recommends a lighter model, which
+ *        arrives on time, while understating it recommends one that falls
+ *        behind.
  * WHERE: Converted by CatalogEntry::descriptor; read by the store and by
  *        types::recommended_model_id through ModelDescriptor.
  */
@@ -116,7 +120,7 @@ pub const MODEL_CATALOG: &[CatalogEntry] = &[
         sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
         size_bytes: 574_041_195,
         approx_ram_mb: 1_100,
-        relative_cost: 4.0,
+        relative_cost: 8.0,
         accuracy_rank: 3,
     },
     CatalogEntry {
@@ -127,7 +131,7 @@ pub const MODEL_CATALOG: &[CatalogEntry] = &[
         sha256: "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f",
         size_bytes: 539_212_467,
         approx_ram_mb: 900,
-        relative_cost: 3.0,
+        relative_cost: 3.4,
         accuracy_rank: 2,
     },
     CatalogEntry {
