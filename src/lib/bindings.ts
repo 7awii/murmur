@@ -23,6 +23,7 @@ export const commands = {
 	listConversations: (input: ListConversationsInput) => typedError<Conversation[], AppError>(__TAURI_INVOKE("list_conversations", { input })),
 	getConversation: (input: ConversationIdInput) => typedError<ConversationThread, AppError>(__TAURI_INVOKE("get_conversation", { input })),
 	listConversationPage: (input: ConversationPageInput) => typedError<ConversationPage, AppError>(__TAURI_INVOKE("list_conversation_page", { input })),
+	correctMessage: (input: CorrectMessageInput) => typedError<ConversationMessage, AppError>(__TAURI_INVOKE("correct_message", { input })),
 	/**
 	 * 
 	 *  * WHAT:  Shows a save dialog and writes the text to whatever the user picks.
@@ -86,6 +87,16 @@ export const commands = {
 	 *  
 	 */
 	closeChat: () => typedError<null, AppError>(__TAURI_INVOKE("close_chat")),
+	/**
+	 * 
+	 *  * WHAT:  The chat's word-correction field opened (active) or closed.
+	 *  * WHY:   The chat panel is never key on its own, so its field would receive no
+	 *  *        keystrokes; it becomes key only while the field is open and hands
+	 *  *        focus back on close — never activating Murmur (overlay/text_input.rs).
+	 *  * WHERE: src/app/chat/_components/WordCorrection.tsx.
+	 *  
+	 */
+	setChatTextInput: (input: ChatTextInputInput) => typedError<null, AppError>(__TAURI_INVOKE("set_chat_text_input", { input })),
 	/**
 	 * 
 	 *  * WHAT:  "Open Settings" from the bubble's menu: the dashboard, on Settings.
@@ -246,6 +257,11 @@ export type CapabilityKey =
 /**  Floating windows over every app: the pill, the bubble, the chat. */
 "OVERLAYS";
 
+export type ChatTextInputInput = {
+	/**  True while a field in the chat is open for typing. */
+	active: boolean,
+};
+
 /**
  * 
  *  * SOURCE OF TRUTH KEYWORDS: ChoiceSource
@@ -385,6 +401,16 @@ export type ConversationUpdated = {
 
 export type CopyTextInput = {
 	text: string,
+};
+
+export type CorrectMessageInput = {
+	message_id: MessageId,
+	/**  Where `heard` starts in the message's text, in UTF-16 units (JS indices). */
+	at: number,
+	/**  The words exactly as the message shows them. */
+	heard: string,
+	/**  What they should have been. */
+	correct: string,
 };
 
 export type CreateDictionaryEntryInput = {

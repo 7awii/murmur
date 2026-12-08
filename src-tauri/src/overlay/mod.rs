@@ -1,7 +1,8 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: overlay_owner, create_overlays, show_overlay,
  *   hide_overlay, set_overlay_frame, clamp_to_area, anchor_in_area,
- *   remembered_position, overlay_collection_behavior, OVERLAY_WINDOW_LEVEL
+ *   remembered_position, overlay_collection_behavior, OVERLAY_WINDOW_LEVEL,
+ *   set_overlay_text_input
  * WHAT:  The one owner of floating overlay windows. Creates every window the
  *        registry declares (registry/overlays.rs), and is the only code that
  *        shows, hides, animates, places or remembers one.
@@ -26,6 +27,10 @@
  * WHERE: create_overlays from bootstrap::setup. show/hide/set_frame from the
  *        pill (tray.rs) and, next, the bubble (#13) and chat (#14).
  */
+
+mod text_input;
+
+pub use text_input::set_overlay_text_input;
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -172,7 +177,9 @@ fn create(app: &AppHandle, def: &'static OverlayDef, db: &Database) -> tauri::Re
  *        What the swap gives up, deliberately: TaoWindow's three overrides
  *        and its `focusable` ivar. Its sendEvent: override only serves
  *        movable-by-background windows (overlays drag through
- *        start_dragging), and canBecomeKey/Main fall back to NSPanel's own.
+ *        start_dragging), and canBecomeKey/Main fall back to NSPanel's own
+ *        (NO for a borderless panel) — except an overlay that holds a text
+ *        field, swapped to text_input.rs's subclass that may become key.
  *        NEVER call tao's set_focusable on an overlay after this: it reads
  *        the `focusable` ivar from the class, which NSPanel does not have.
  *        hidesOnDeactivate is turned off because NSPanel defaults it to YES —
@@ -204,15 +211,16 @@ fn make_non_activating(window: &WebviewWindow, def: &OverlayDef) {
     #[cfg(target_os = "macos")]
     {
         use objc2::runtime::AnyObject;
-        use objc2::ClassType;
-        use objc2_app_kit::{NSPanel, NSWindowStyleMask};
+        use objc2_app_kit::NSWindowStyleMask;
 
         let Some(ns_window) = ns_window(window) else {
             tracing::warn!(overlay = def.label, "no NSWindow to make non-activating");
             return;
         };
         let current = ns_window.class();
-        let panel = NSPanel::class();
+        // A plain NSPanel, or the text-input subclass for an overlay that
+        // holds a field (text_input.rs).
+        let panel = text_input::panel_class_for(def);
         // Who is key-value observing this window, logged so the class swap's
         // effect on them is on record (see the WHY above).
         // SAFETY: observationInfo and description are NSObject API; a null

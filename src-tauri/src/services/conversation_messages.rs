@@ -1,6 +1,7 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: insert_message, list_messages, StoredMessage,
- *   row_to_stored_message, session_has_messages, TextSpan
+ *   row_to_stored_message, session_has_messages, TextSpan, get_message,
+ *   list_session_messages, set_message_span
  * WHAT:  Pure SQLite access to the conversation_messages table. One verb per
  *        function.
  * WHY:   Returns a StoredMessage — the row as written, with `text` optional —
@@ -8,7 +9,8 @@
  *        and resolving them from History is the domain's linking rule, not
  *        SQL this service should know.
  * WHERE: Called by conversation/feed.rs (insert), conversation/thread.rs
- *        (list) and conversation/page.rs (session_has_messages).
+ *        (list), conversation/page.rs (session_has_messages) and
+ *        conversation/correct.rs (get, list by session, set span).
  */
 
 use rusqlite::{params, Row};
@@ -70,15 +72,51 @@ pub fn insert_message(db: &Database, message: &StoredMessage) -> AppResult<()> {
 /// Oldest first; rowid breaks ties so equal timestamps keep insertion order.
 pub fn list_messages(db: &Database, conversation_id: &ConversationId) -> AppResult<Vec<StoredMessage>> {
     db.with_connection(|conn| {
-        let mut stmt = conn.prepare(
-            "SELECT id, conversation_id, kind, text, session_id, language, created_at,
-                    span_start, span_end
-               FROM conversation_messages
-              WHERE conversation_id = ?1
-              ORDER BY created_at ASC, rowid ASC",
-        )?;
+        let mut stmt = conn.prepare(&format!(
+            "{SELECT_COLUMNS} WHERE conversation_id = ?1 ORDER BY created_at ASC, rowid ASC"
+        ))?;
         let rows = stmt.query_map(params![conversation_id.as_str()], row_to_stored_message)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    })
+}
+
+const SELECT_COLUMNS: &str = "SELECT id, conversation_id, kind, text, session_id, language, \
+     created_at, span_start, span_end FROM conversation_messages";
+
+pub fn get_message(db: &Database, id: &MessageId) -> AppResult<Option<StoredMessage>> {
+    db.with_connection(|conn| {
+        let mut stmt = conn.prepare(&format!("{SELECT_COLUMNS} WHERE id = ?1"))?;
+        let mut rows = stmt.query(params![id.as_str()])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(row_to_stored_message(row)?)),
+            None => Ok(None),
+        }
+    })
+}
+
+/// Every message naming this session, oldest first — a session's stacked
+/// segments share one final text, so an edit to one moves the spans of the rest.
+pub fn list_session_messages(db: &Database, session_id: &SessionId) -> AppResult<Vec<StoredMessage>> {
+    db.with_connection(|conn| {
+        let mut stmt = conn.prepare(&format!(
+            "{SELECT_COLUMNS} WHERE session_id = ?1 ORDER BY created_at ASC, rowid ASC"
+        ))?;
+        let rows = stmt.query_map(params![session_id.as_str()], row_to_stored_message)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    })
+}
+
+pub fn set_message_span(db: &Database, id: &MessageId, span: Option<TextSpan>) -> AppResult<()> {
+    db.with_connection(|conn| {
+        conn.execute(
+            "UPDATE conversation_messages SET span_start = ?2, span_end = ?3 WHERE id = ?1",
+            params![
+                id.as_str(),
+                span.map(|span| span.start),
+                span.map(|span| span.end)
+            ],
+        )?;
+        Ok(())
     })
 }
 
