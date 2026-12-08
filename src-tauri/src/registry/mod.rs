@@ -628,6 +628,13 @@ fn build_capabilities() -> Vec<Capability> {
             hotkey: None,
             metrics: vec![],
             settings: vec![
+                toggle(
+                    keys::BUBBLE_ENABLED,
+                    "Floating bubble",
+                    "A small bubble above every app, even full-screen ones. Click to dictate, double-click for the live transcript, drag to move.",
+                    SettingSection::General,
+                    false,
+                ),
                 remembered_position(keys::OVERLAY_BUBBLE_POSITION, "Bubble position"),
                 remembered_position(keys::OVERLAY_CHAT_POSITION, "Chat window position"),
             ],
@@ -817,6 +824,7 @@ mod tests {
             keys::ONBOARDING_COMPLETE,
             keys::OVERLAY_BUBBLE_POSITION,
             keys::OVERLAY_CHAT_POSITION,
+            keys::BUBBLE_ENABLED,
         ] {
             assert!(
                 setting_def(key).is_some(),

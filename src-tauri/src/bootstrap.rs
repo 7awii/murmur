@@ -898,6 +898,7 @@ fn watch_settings_for_rebinds(app: &AppHandle) {
     // with the database if a LaunchAgent was removed by hand or a previous run
     // failed to apply a change.
     apply_launch_at_login(app);
+    apply_bubble_visibility(app);
 
     let handler_app = app.clone();
     SettingsChanged::listen(app, move |event| {
@@ -913,7 +914,39 @@ fn watch_settings_for_rebinds(app: &AppHandle) {
         if touched(keys::LAUNCH_AT_LOGIN) {
             apply_launch_at_login(&handler_app);
         }
+        if touched(keys::BUBBLE_ENABLED) {
+            apply_bubble_visibility(&handler_app);
+        }
     });
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: apply_bubble_visibility, bubble_enabled
+ * WHAT:  Shows the floating bubble when `bubble.enabled` is on, hides it when
+ *        it is off.
+ * WHY:   Called at launch and on every change, so the setting is the single
+ *        thing deciding whether the bubble exists: "Hide bubble" in its menu
+ *        turns the setting off rather than hiding the window behind its back.
+ * WHERE: watch_settings_for_rebinds.
+ */
+fn apply_bubble_visibility(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let stored = services::settings::get_setting(&state.db, keys::BUBBLE_ENABLED)
+        .ok()
+        .flatten();
+    let declared = registry::setting_def(keys::BUBBLE_ENABLED).map(|def| def.default.clone());
+    if bubble_enabled(stored, declared) {
+        crate::overlay::show_overlay(app, crate::types::OverlayKey::Bubble);
+    } else {
+        crate::overlay::hide_overlay(app, crate::types::OverlayKey::Bubble, None);
+    }
+}
+
+/// The stored toggle, else the registry default, else off.
+fn bubble_enabled(stored: Option<SettingValue>, declared: Option<SettingValue>) -> bool {
+    matches!(stored.or(declared), Some(SettingValue::Bool(true)))
 }
 
 /**
@@ -1035,13 +1068,11 @@ fn on_dictation_hotkey(app: &AppHandle, key_state: ShortcutState) {
             (RecordingMode::PushToTalk, ShortcutState::Released) if capturing => {
                 SessionEvent::StopRequested
             }
-            // Toggle: only the press means anything.
+            // Toggle: only the press means anything — the same path the
+            // bubble's click takes.
             (RecordingMode::Toggle, ShortcutState::Pressed) => {
-                if capturing {
-                    SessionEvent::StopRequested
-                } else {
-                    SessionEvent::StartRequested
-                }
+                toggle_dictation(&state).await;
+                return;
             }
             // Key repeat while held, or a release in toggle mode.
             _ => return,
@@ -1054,6 +1085,26 @@ fn on_dictation_hotkey(app: &AppHandle, key_state: ShortcutState) {
             tracing::warn!(error = %err, "hotkey event was not delivered");
         }
     });
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: toggle_dictation, start_or_stop
+ * WHAT:  Starts a recording if none is running, stops it if one is.
+ * WHY:   One path for every "press to toggle" source — the hotkey in toggle
+ *        mode and the bubble's click — so both are stamped at the press (which
+ *        feeds HotkeyDispatch and TotalFinalize) and both obey the same rule.
+ * WHERE: on_dictation_hotkey; ipc/commands/overlays.rs bubble_click.
+ */
+pub(crate) async fn toggle_dictation(state: &AppState) {
+    let event = if state.current_state().is_capturing() {
+        SessionEvent::StopRequested
+    } else {
+        SessionEvent::StartRequested
+    };
+    state.session.stamp_request();
+    if let Err(err) = state.session.send(event).await {
+        tracing::warn!(error = %err, "dictation toggle was not delivered");
+    }
 }
 
 /// The user's hotkey behaviour, falling back to the registry default.
@@ -1741,6 +1792,29 @@ mod tests {
             !should_remeasure_speed(true, true),
             "Intel is slow by architecture, not by the probe"
         );
+    }
+
+    /// The bubble follows its setting: off by default, on when turned on,
+    /// and a malformed stored value does not turn it on.
+    #[test]
+    fn the_bubble_follows_its_setting() {
+        let declared = registry::setting_def(keys::BUBBLE_ENABLED).map(|def| def.default.clone());
+        assert!(
+            !bubble_enabled(None, declared.clone()),
+            "the bubble is off until turned on"
+        );
+        assert!(bubble_enabled(
+            Some(SettingValue::Bool(true)),
+            declared.clone()
+        ));
+        assert!(!bubble_enabled(
+            Some(SettingValue::Bool(false)),
+            declared.clone()
+        ));
+        assert!(!bubble_enabled(
+            Some(SettingValue::Text("yes".into())),
+            declared
+        ));
     }
 
     const CATALOG: &[&str] = &["large", "small"];

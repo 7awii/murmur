@@ -59,3 +59,5 @@ pub const ONBOARDING_COMPLETE: &str = "general.onboarding_complete";
 // Where each draggable overlay was left. Internal: app state, never a control.
 pub const OVERLAY_BUBBLE_POSITION: &str = "overlay.bubble.position";
 pub const OVERLAY_CHAT_POSITION: &str = "overlay.chat.position";
+/// The floating bubble is on (shown at launch and kept while Murmur runs).
+pub const BUBBLE_ENABLED: &str = "bubble.enabled";

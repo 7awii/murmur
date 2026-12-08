@@ -129,7 +129,7 @@ pub async fn set_setting(
  *        problem into a save error would be a worse lie.
  * WHERE: Called after every successful settings write.
  */
-fn announce(app: &tauri::AppHandle, key: Option<String>) {
+pub(crate) fn announce(app: &tauri::AppHandle, key: Option<String>) {
     if let Err(err) = (crate::ipc::events::SettingsChanged { key }).emit(app) {
         tracing::warn!(error = %err, "could not announce a settings change");
     }

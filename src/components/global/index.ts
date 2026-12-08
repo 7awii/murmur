@@ -1,7 +1,7 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: global-components-barrel, GlassPanel, StatCard,
  *   DataList, SettingControl, EmptyState, ErrorSurface, ErrorBoundary, ProgressBar, Skeleton,
- *   CountdownRing, Waveform, Keycap
+ *   CountdownRing, Waveform, Keycap, LiveWaveform, StateDot
  * WHAT:  The global component library — every primitive reusable across routes.
  * WHY:   One import path for the whole set, so a route never reaches into a
  *        component folder and no two routes disagree about where a primitive
@@ -25,3 +25,5 @@ export * from "./waveform";
 export * from "./keycap";
 export * from "./mark";
 export * from "./segmented-control";
+export * from "./live-waveform";
+export * from "./state-dot";

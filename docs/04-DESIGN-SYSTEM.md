@@ -268,6 +268,19 @@ Framer needs numbers, and a component may not carry one. Every spring in the tab
 
 ---
 
+### 7a. The floating bubble
+
+```
+   ╭────╮
+   │ ▁▃▅ │   56 × 56 pt, fully round (--bubble-size, --radius-bubble)
+   ╰────╯
+```
+
+- **The window is the bubble**, exactly as the window is the pill: the panel is `--bubble-size` square and its vibrancy carries `--radius-bubble` (half the size), so the glass is a circle and there is no CSS shadow. Its shadow is the native window shadow.
+- **Idle:** the Murmur mark, `--text-secondary`. **Arming / recording:** the waveform, driven by audio level, with the state dot's tone. **Transcribing / failed:** the state dot alone, pulsing or `--danger-soft`.
+- **Gestures:** single click starts or stops dictation (the hotkey's path); double-click opens the chat window; dragging moves it and the position is remembered; right-click opens a native menu (Hide bubble, Open Settings). A drag starts only after the pointer moves `--bubble-drag-threshold` (4pt), so a click is never mistaken for one.
+- It never takes focus: it is a non-activating panel, so clicking it leaves the app being dictated into frontmost.
+
 ## 8. Dashboard layout
 
 ### The update notice

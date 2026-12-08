@@ -99,6 +99,13 @@
 
   /* ── Geometry (docs/04 §4) ────────────────────────────────────────── */
   --radius-pill: 18px;
+  /* The floating bubble (docs/04 §7a): a circle, so the radius is half the
+   * size. Read by src-tauri for the window's vibrancy, like --radius-pill. */
+  --bubble-size: 56px;
+  --radius-bubble: 28px;
+  /* How far the pointer must move before a press on the bubble is a drag and
+   * not a click (docs/04 §7a). */
+  --bubble-drag-threshold: 4px;
   /* The WINDOW's corner radius — the whole app as one rounded object. Read by
    * src-tauri so the native vibrancy is cut to the same shape; a CSS-only round
    * here would leave the effect view's square corners poking out past it, which
