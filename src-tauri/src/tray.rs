@@ -216,26 +216,148 @@ static PILL_SHOWN: AtomicBool = AtomicBool::new(false);
 struct PillPlacement {
     origin: (i32, i32),
     size: (u32, u32),
+    /// Bottom edge of the display's work area (above the Dock), physical px.
+    work_bottom: i32,
     scale: f64,
 }
 
 static PILL_PLACEMENT: std::sync::Mutex<Option<PillPlacement>> = std::sync::Mutex::new(None);
 
-pub fn set_pill_visible(app: &AppHandle, visible: bool) {
-    let Some(window) = app.get_webview_window(PILL_WINDOW) else {
-        return;
-    };
+/**
+ * SOURCE OF TRUTH KEYWORDS: PILL_GENERATION, stale_exit, pill_generation
+ * WHAT:  Counts pill appearances. An exit animation remembers the count it
+ *        started under and hides the window only if no appearance came after.
+ * WHY:   The exit hides the window in its completion handler, ~160ms later —
+ *        and later still if AppKit is slow to deliver it. A recording started
+ *        in between was shown and then hidden by the PREVIOUS recording's
+ *        completion: the hotkey worked, the session recorded, and the pill
+ *        never appeared. PILL_SHOWN fixed placement for that case; this fixes
+ *        visibility.
+ * WHERE: Bumped by set_pill_visible(true); checked by animate_pill_out.
+ */
+static PILL_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/**
+ * SOURCE OF TRUTH KEYWORDS: pill_collection_behavior, PILL_WINDOW_LEVEL,
+ *   full_screen_spaces, fullScreenAuxiliary
+ * WHAT:  The Spaces behaviour and window level that let the pill appear over
+ *        another app's full-screen Space.
+ * WHY:   One owner, applied at setup AND again on every show. Over a
+ *        full-screen app the pill never appeared (with a normal window in
+ *        front it did), and applying it once at setup, off any show, left no
+ *        way to tell from the log whether something reset it. Re-asserting it
+ *        on the main thread right before ordering the window front, and
+ *        logging the bits before and after, makes it hold and makes it
+ *        visible when it does not.
+ * WHERE: bootstrap::let_the_pill_float_over_everything; show_pill_on_main.
+ */
+#[cfg(target_os = "macos")]
+pub(crate) fn pill_collection_behavior() -> objc2_app_kit::NSWindowCollectionBehavior {
+    use objc2_app_kit::NSWindowCollectionBehavior as B;
+    B::CanJoinAllSpaces | B::FullScreenAuxiliary | B::Stationary | B::IgnoresCycle
+}
+
+/// NSStatusWindowLevel: above full-screen content when FullScreenAuxiliary
+/// is set. Named by value; objc2-app-kit does not re-export the constant.
+pub(crate) const PILL_WINDOW_LEVEL: isize = 25;
+
+/// Whether an exit that began under `started` may still hide the window.
+fn exit_is_current(started: u64, now: u64) -> bool {
+    started == now
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: set_pill_visible, pill_main_thread
+ * WHAT:  Shows or hides the pill.
+ * WHY:   Callers are on the session actor's tokio thread, and AppKit must only
+ *        be touched on the main thread. The show and the exit animation both
+ *        call AppKit directly (orderFrontRegardless, NSAnimationContext,
+ *        setAlphaValue), so both are queued with run_on_main_thread rather than
+ *        run here. Done from the actor thread, the pill recorded fine and
+ *        never came on screen — observed on an Intel Mac: the window was
+ *        re-framed for every recording and never reported on-screen.
+ * WHERE: TauriEventSink::set_pill_visible, from SessionActor::emit_state.
+ */
+pub fn set_pill_visible(app: &AppHandle, visible: bool) {
     if visible {
-        // The frame was already set by fit_pill_to_state, which runs first on
-        // every state change and is the ONLY thing that positions the pill.
-        // This function shows and hides; it does not decide where.
-        let _ = window.set_ignore_cursor_events(true);
-        let _ = window.show();
+        let generation = PILL_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+        tracing::info!(generation, "pill show requested");
+        let handle = app.clone();
+        if let Err(err) = app.run_on_main_thread(move || show_pill_on_main(&handle, generation)) {
+            tracing::warn!(error = %err, "could not schedule the pill show");
+        }
     } else if PILL_SHOWN.swap(false, Ordering::SeqCst) {
         // Flag cleared BEFORE the animation, not after it — see PILL_SHOWN.
         let leaving = LAST_LIVE_STATE.lock().ok().and_then(|mut s| s.take());
-        animate_pill_out(&window, leaving);
+        let generation = PILL_GENERATION.load(Ordering::SeqCst);
+        tracing::info!(generation, "pill hide requested");
+        let handle = app.clone();
+        if let Err(err) = app.run_on_main_thread(move || {
+            if let Some(window) = handle.get_webview_window(PILL_WINDOW) {
+                animate_pill_out(&window, leaving, generation);
+            }
+        }) {
+            tracing::warn!(error = %err, "could not schedule the pill hide");
+        }
+    }
+}
+
+/**
+ * WHAT:  The show itself, on the main thread.
+ * WHY:   `show()` alone orders the window front the way a normal app's window
+ *        is, which for an accessory app that is never active is not
+ *        guaranteed to put it on screen. orderFrontRegardless is the AppKit
+ *        call for exactly this — an overlay from a background app — and the
+ *        alpha is reset in case an interrupted exit left it faded. The frame
+ *        was already set by fit_pill_to_state, the only thing that positions
+ *        the pill. Logged with the result, so a pill that does not appear is
+ *        diagnosable from the log alone.
+ * WHERE: Queued by set_pill_visible.
+ */
+fn show_pill_on_main(app: &AppHandle, generation: u64) {
+    let Some(window) = app.get_webview_window(PILL_WINDOW) else {
+        tracing::warn!(generation, "pill show: no pill window");
+        return;
+    };
+    let _ = window.set_ignore_cursor_events(true);
+    if let Err(err) = window.show() {
+        tracing::warn!(generation, error = %err, "pill show failed");
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::rc::Retained;
+        use objc2_app_kit::NSWindow;
+
+        if let Ok(handle) = window.ns_window() {
+            // SAFETY: Tauri's NSWindow for a window that exists, and this runs
+            // on the main thread (queued with run_on_main_thread).
+            if let Some(ns_window) = unsafe { Retained::retain(handle as *mut NSWindow) } {
+                let wanted = pill_collection_behavior();
+                let before = ns_window.collectionBehavior();
+                if before != wanted {
+                    ns_window.setCollectionBehavior(wanted);
+                }
+                ns_window.setLevel(PILL_WINDOW_LEVEL);
+                ns_window.setAlphaValue(1.0);
+                ns_window.orderFrontRegardless();
+                let frame = ns_window.frame();
+                tracing::info!(
+                    generation,
+                    visible = ns_window.isVisible(),
+                    on_active_space = ns_window.isOnActiveSpace(),
+                    behavior_before = before.0,
+                    behavior_after = ns_window.collectionBehavior().0,
+                    level = ns_window.level(),
+                    alpha = ns_window.alphaValue(),
+                    x = frame.origin.x,
+                    y = frame.origin.y,
+                    width = frame.size.width,
+                    height = frame.size.height,
+                    "pill shown on main thread"
+                );
+            }
+        }
     }
 }
 
@@ -262,7 +384,11 @@ pub fn set_pill_visible(app: &AppHandle, visible: bool) {
  *        that it is over.
  * WHERE: The only path that hides the pill.
  */
-fn animate_pill_out(window: &tauri::WebviewWindow, leaving: Option<crate::types::SessionState>) {
+fn animate_pill_out(
+    window: &tauri::WebviewWindow,
+    leaving: Option<crate::types::SessionState>,
+    generation: u64,
+) {
     use crate::types::SessionState;
 
     // Cancelled recordings sink; everything else rises. Failure is included in
@@ -281,7 +407,9 @@ fn animate_pill_out(window: &tauri::WebviewWindow, leaving: Option<crate::types:
         };
 
         // SAFETY: Tauri hands back the NSWindow for this webview, and this runs
-        // on the main thread — every caller reaches here from a Tauri event.
+        // on the main thread: set_pill_visible queues it with
+        // run_on_main_thread. (This comment used to say every caller arrives
+        // from a Tauri event; the caller is the session actor's tokio thread.)
         let ns_window: Retained<NSWindow> = unsafe {
             let ptr = handle as *mut NSWindow;
             match Retained::retain(ptr) {
@@ -313,10 +441,21 @@ fn animate_pill_out(window: &tauri::WebviewWindow, leaving: Option<crate::types:
                     let window = window.clone();
                     let ns_window = ns_window.clone();
                     move || {
-                        // Hide only once it has finished leaving, then restore
-                        // the alpha so the NEXT appearance is not invisible —
-                        // the window is reused, never recreated.
-                        let _ = window.hide();
+                        // Hide only once it has finished leaving, and only if
+                        // no newer appearance began meanwhile — see
+                        // PILL_GENERATION. Then restore the alpha so the NEXT
+                        // appearance is not invisible; the window is reused.
+                        let now = PILL_GENERATION.load(Ordering::SeqCst);
+                        if exit_is_current(generation, now) {
+                            let _ = window.hide();
+                            tracing::info!(generation, "pill hidden on main thread");
+                        } else {
+                            tracing::info!(
+                                generation,
+                                now,
+                                "pill exit superseded by a newer show; not hiding"
+                            );
+                        }
                         ns_window.setAlphaValue(1.0);
                     }
                 })),
@@ -326,13 +465,23 @@ fn animate_pill_out(window: &tauri::WebviewWindow, leaving: Option<crate::types:
 
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = rising;
+        let _ = (rising, generation);
         let _ = window.hide();
     }
 }
 
 /// docs/04 §7: 96pt above the bottom edge of the screen containing the cursor.
 const PILL_BOTTOM_INSET_PT: f64 = 96.0;
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: PILL_ABOVE_DOCK_PT, work_area, pill_clears_the_dock
+ * The least space kept between the pill and the top of the Dock. A large
+ * Dock (139pt on the user's Mac, tile size 127) reaches above the 96pt inset,
+ * which put the pill inside the Dock's area. The work area — the screen minus
+ * the Dock and menu bar — is the bound; in a full-screen Space the Dock is
+ * gone and the designed inset applies.
+ */
+const PILL_ABOVE_DOCK_PT: f64 = 16.0;
 
 /**
  * SOURCE OF TRUTH KEYWORDS: PillMetrics, PILL, pill_tokens, single_source
@@ -511,6 +660,8 @@ pub fn fit_pill_to_state(app: &AppHandle, state: &crate::types::SessionState) {
             .map(|monitor| PillPlacement {
                 origin: (monitor.position().x, monitor.position().y),
                 size: (monitor.size().width, monitor.size().height),
+                work_bottom: monitor.work_area().position.y
+                    + monitor.work_area().size.height as i32,
                 scale: monitor.scale_factor(),
             });
 
@@ -553,15 +704,21 @@ pub fn fit_pill_to_state(app: &AppHandle, state: &crate::types::SessionState) {
 fn pill_frame_on(
     monitor_position: (i32, i32),
     monitor_size: (u32, u32),
+    work_bottom: i32,
     scale: f64,
     pill_points: (f64, f64),
 ) -> ((i32, i32), (u32, u32)) {
     let width = (pill_points.0 * scale).round() as i32;
     let height = (pill_points.1 * scale).round() as i32;
     let inset = (PILL_BOTTOM_INSET_PT * scale).round() as i32;
+    let dock_gap = (PILL_ABOVE_DOCK_PT * scale).round() as i32;
 
     let x = monitor_position.0 + (monitor_size.0 as i32 - width) / 2;
-    let y = monitor_position.1 + monitor_size.1 as i32 - height - inset;
+    // The designed inset from the screen's bottom, unless the Dock reaches
+    // higher than that — then just above the Dock. A smaller y is higher up.
+    let designed = monitor_position.1 + monitor_size.1 as i32 - height - inset;
+    let above_dock = work_bottom - height - dock_gap;
+    let y = designed.min(above_dock);
 
     ((x, y), (width as u32, height as u32))
 }
@@ -582,6 +739,7 @@ fn apply_pill_frame(window: &tauri::WebviewWindow, placement: PillPlacement, poi
     let ((x, y), (w, h)) = pill_frame_on(
         placement.origin,
         placement.size,
+        placement.work_bottom,
         placement.scale,
         points,
     );
@@ -646,7 +804,8 @@ mod tests {
             ("external 1x, to the right", (3456, 0), (2560, 1440), 1.0),
             ("external 1.5x, above", (0, -1600), (2560, 1600), 1.5),
         ] {
-            let ((x, y), (w, h)) = pill_frame_on(origin, size, scale, pill);
+            let bottom = origin.1 + size.1 as i32;
+            let ((x, y), (w, h)) = pill_frame_on(origin, size, bottom, scale, pill);
 
             let left_gap = x - origin.0;
             let right_gap = (origin.0 + size.0 as i32) - (x + w as i32);
@@ -682,7 +841,8 @@ mod tests {
         let pill = (200.0, 44.0);
         let external = ((3456, 0), (2560u32, 1440u32), 1.0);
 
-        let ((x, _), (w, _)) = pill_frame_on(external.0, external.1, external.2, pill);
+        let bottom = external.0 .1 + external.1 .1 as i32;
+        let ((x, _), (w, _)) = pill_frame_on(external.0, external.1, bottom, external.2, pill);
 
         // What the old code effectively did: centre using the 2x display's
         // pixel width. Kept here as the counter-example so the difference is
@@ -768,5 +928,45 @@ mod tests {
             pill.radius * 2.0 <= pill.height + f64::EPSILON,
             "a radius over half the height cannot round a rectangle, and the vibrancy layer would square off"
         );
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: pill_clears_the_dock
+     * WHAT:  The pill sits above the Dock, however tall the Dock is.
+     * WHY:   Measured on the user's Mac: a 1792x1120pt display at 2x with a
+     *        139pt Dock. A fixed 96pt from the screen's bottom put the pill
+     *        43pt inside the Dock's area. The work area is the screen minus
+     *        the Dock, so the pill's bottom must never go below it.
+     */
+    #[test]
+    fn the_pill_never_sits_in_the_dock() {
+        let scale = 2.0;
+        let size = (3584_u32, 2240_u32);
+        let work_bottom = 2240 - (139.0 * scale) as i32;
+        let ((_, y), (_, h)) = pill_frame_on((0, 0), size, work_bottom, scale, (176.0, 36.0));
+        assert!(
+            y + h as i32 <= work_bottom,
+            "pill bottom {} is below the work area's bottom {work_bottom}",
+            y + h as i32
+        );
+
+        // With a small Dock the designed 96pt inset still decides.
+        let small_dock = 2240 - (60.0 * scale) as i32;
+        let ((_, y_small), _) = pill_frame_on((0, 0), size, small_dock, scale, (176.0, 36.0));
+        assert_eq!(
+            y_small,
+            2240 - 72 - 192,
+            "a small Dock must not move the pill"
+        );
+    }
+
+    /// An exit that started before a newer show must not hide that show.
+    #[test]
+    fn a_stale_exit_never_hides_a_newer_pill() {
+        assert!(
+            exit_is_current(3, 3),
+            "the exit of the current pill hides it"
+        );
+        assert!(!exit_is_current(3, 4), "a show after the exit began wins");
     }
 }

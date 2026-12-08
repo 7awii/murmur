@@ -1342,7 +1342,7 @@ fn let_the_pill_float_over_everything(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     {
         use objc2::rc::Retained;
-        use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+        use objc2_app_kit::NSWindow;
 
         let Some(pill) = app.get_webview_window(PILL_WINDOW) else {
             return;
@@ -1358,16 +1358,10 @@ fn let_the_pill_float_over_everything(app: &AppHandle) {
                 return;
             };
 
-            window.setCollectionBehavior(
-                NSWindowCollectionBehavior::CanJoinAllSpaces
-                    | NSWindowCollectionBehavior::FullScreenAuxiliary
-                    | NSWindowCollectionBehavior::Stationary
-                    | NSWindowCollectionBehavior::IgnoresCycle,
-            );
-
-            // NSStatusWindowLevel. Named by value because objc2-app-kit does
-            // not re-export the constant; 25 is the level menu-bar extras use.
-            window.setLevel(25);
+            // One owner, re-asserted on every show: see
+            // tray::pill_collection_behavior.
+            window.setCollectionBehavior(crate::tray::pill_collection_behavior());
+            window.setLevel(crate::tray::PILL_WINDOW_LEVEL);
         }
 
         tracing::info!("the pill will follow the user into full-screen apps");
