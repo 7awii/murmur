@@ -24,6 +24,8 @@ export const commands = {
 	getConversation: (input: ConversationIdInput) => typedError<ConversationThread, AppError>(__TAURI_INVOKE("get_conversation", { input })),
 	listConversationPage: (input: ConversationPageInput) => typedError<ConversationPage, AppError>(__TAURI_INVOKE("list_conversation_page", { input })),
 	correctMessage: (input: CorrectMessageInput) => typedError<ConversationMessage, AppError>(__TAURI_INVOKE("correct_message", { input })),
+	insertText: (input: InsertTextInput) => typedError<TextInsertion, AppError>(__TAURI_INVOKE("insert_text", { input })),
+	discardPending: (input: DiscardPendingInput) => typedError<null, AppError>(__TAURI_INVOKE("discard_pending", { input })),
 	/**
 	 * 
 	 *  * WHAT:  Shows a save dialog and writes the text to whatever the user picks.
@@ -362,6 +364,15 @@ export type ConversationMessage = {
 	 *      
 	 */
 	delivery: DeliveryKind | null,
+	/**
+	 * 
+	 *      * SOURCE OF TRUTH KEYWORDS: target_app, paste_target_bundle
+	 *      * The bundle id of the app the dictation was spoken for — the paste
+	 *      * target chosen at its start (session/target.rs), read from the History
+	 *      * row. What a Pending message's Insert pastes into. None for other kinds.
+	 *      
+	 */
+	target_app: string | null,
 };
 
 /**
@@ -448,7 +459,8 @@ export type DeleteProfileInput = {
  *  *        without Accessibility permission, and treating the fallback as an
  *  *        error would nag a user whose setup is working as intended.
  *  *        Deleted and Command are set by voice commands (session/
- *  *        voice_commands.rs). The column is free text, so a new kind needs no
+ *  *        voice_commands.rs); Pending and Discarded by review before paste
+ *  *        (session/review.rs). The column is free text, so a new kind needs no
  *  *        migration; an unknown one reads back as None.
  *  * WHERE: Set by session/delivery.rs; shown as a badge in History and on the
  *  *        chat bubble (ConversationMessage::delivery).
@@ -464,7 +476,14 @@ export type DeliveryKind =
 /**  Pasted, then taken back by a "delete that" / "undo" voice command. */
 "DELETED" | 
 /**  The dictation was itself a voice command; its words were never pasted. */
-"COMMAND";
+"COMMAND" | 
+/**
+ *  Held for review (delivery.review_before_paste): waiting in the chat
+ *  for Insert or Discard.
+ */
+"PENDING" | 
+/**  Held for review, then discarded without being pasted. */
+"DISCARDED";
 
 /**
  * 
@@ -516,6 +535,10 @@ export type DictionaryWrite = {
  *  
  */
 export type DictionaryWriteOutcome = "ADDED" | "UPDATED" | "UNCHANGED";
+
+export type DiscardPendingInput = {
+	session_id: SessionId,
+};
 
 export type DownloadProgress = {
 	model_id: ModelId,
@@ -715,6 +738,17 @@ export type HotkeyDef = {
 	default: HotkeyBinding,
 	/**  The setting key holding the user's override, if it is rebindable. */
 	setting_key: string | null,
+};
+
+export type InsertTextInput = {
+	text: string,
+	/**
+	 *  Bundle id of the app to paste into; None pastes into whatever is in
+	 *  front unless that is Murmur.
+	 */
+	target: string | null,
+	/**  The held dictation this text settles, if it is one. */
+	session_id: SessionId | null,
 };
 
 export type KeyModifier = "COMMAND" | "CONTROL" | "OPTION" | "SHIFT";
@@ -1394,6 +1428,19 @@ export type StatsSummary = {
 	activity: ActivityDay[],
 	languages: LanguageCount[],
 	latency: LatencySummary[],
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: TextInsertion, insert_text_result
+ *  * WHAT:  Where an explicitly inserted text landed, and why it only reached
+ *  *        the clipboard when it did.
+ *  * WHERE: Returned by the insert_text command (session/review.rs).
+ *  
+ */
+export type TextInsertion = {
+	delivery: DeliveryKind,
+	reason: string | null,
 };
 
 /**

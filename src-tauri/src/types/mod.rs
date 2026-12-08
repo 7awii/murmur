@@ -45,6 +45,7 @@ pub use metrics::{
 pub use overlay::{OverlayAnchor, OverlayKey, OverlayMaterial, OverlayPosition, ScreenArea};
 pub use session::{
     DeliveryKind, RecordingMode, SessionId, SessionOutcome, SessionState, SessionSummary,
+    TextInsertion,
 };
 pub use settings::{
     ChoiceSource, HotkeyBinding, KeyModifier, SettingChoice, SettingKind, SettingValue,

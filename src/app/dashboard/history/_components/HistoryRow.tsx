@@ -45,6 +45,8 @@ const DELIVERY_LABEL: Readonly<Record<DeliveryKind, string | null>> = {
   CLIPBOARD_ONLY: "Clipboard only",
   DELETED: "Deleted",
   COMMAND: "Voice command",
+  PENDING: "Awaiting review",
+  DISCARDED: "Discarded",
 };
 
 function firstLine(session: SessionSummary): string | null {

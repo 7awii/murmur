@@ -1,6 +1,7 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: Chat, ChatWindow, continuous-chat, dictation-feed,
- *   close-chat, jump-to-dictation, data-tauri-drag-region, ask-ai-coming-soon
+ *   close-chat, jump-to-dictation, data-tauri-drag-region, ask-ai-coming-soon,
+ *   review-before-paste
  * WHAT:  The floating chat window: every dictation as one continuous chat,
  *        oldest at the top, each under a date/time divider, live words
  *        stacking segment by segment as they are spoken. The header jumps to a
@@ -27,6 +28,7 @@ import {
   DictationDivider,
   DictationJumper,
   MessageBubble,
+  PendingReview,
   dictationAnchorId,
   feedRows,
   type DictationJump,
@@ -93,6 +95,16 @@ export function Chat() {
             message={row.message}
             copied={copiedKey === row.message.id}
             onCopy={(target) => copy(target.id, target.text)}
+          />
+        );
+      case "review":
+        return (
+          <PendingReview
+            sessionId={row.sessionId}
+            target={row.target}
+            text={row.text}
+            copied={copiedKey === row.key}
+            onCopy={() => copy(row.key, row.text)}
           />
         );
     }

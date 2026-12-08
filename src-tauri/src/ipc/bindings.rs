@@ -55,6 +55,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::conversations::get_conversation,
             commands::conversations::list_conversation_page,
             commands::conversations::correct_message,
+            // Review before paste, and any explicit Insert
+            commands::review::insert_text,
+            commands::review::discard_pending,
             commands::files::save_text_file,
             // Settings and the registry mirror
             commands::settings::get_settings,

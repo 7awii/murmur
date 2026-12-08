@@ -197,6 +197,13 @@ pub struct ConversationMessage {
      * chat cannot disagree. None for every other kind.
      */
     pub delivery: Option<DeliveryKind>,
+    /**
+     * SOURCE OF TRUTH KEYWORDS: target_app, paste_target_bundle
+     * The bundle id of the app the dictation was spoken for — the paste
+     * target chosen at its start (session/target.rs), read from the History
+     * row. What a Pending message's Insert pastes into. None for other kinds.
+     */
+    pub target_app: Option<String>,
 }
 
 /**

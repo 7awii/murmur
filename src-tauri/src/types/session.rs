@@ -164,7 +164,8 @@ impl SessionOutcome {
  *        without Accessibility permission, and treating the fallback as an
  *        error would nag a user whose setup is working as intended.
  *        Deleted and Command are set by voice commands (session/
- *        voice_commands.rs). The column is free text, so a new kind needs no
+ *        voice_commands.rs); Pending and Discarded by review before paste
+ *        (session/review.rs). The column is free text, so a new kind needs no
  *        migration; an unknown one reads back as None.
  * WHERE: Set by session/delivery.rs; shown as a badge in History and on the
  *        chat bubble (ConversationMessage::delivery).
@@ -182,6 +183,11 @@ pub enum DeliveryKind {
     Deleted,
     /// The dictation was itself a voice command; its words were never pasted.
     Command,
+    /// Held for review (delivery.review_before_paste): waiting in the chat
+    /// for Insert or Discard.
+    Pending,
+    /// Held for review, then discarded without being pasted.
+    Discarded,
 }
 
 impl DeliveryKind {
@@ -192,6 +198,8 @@ impl DeliveryKind {
             DeliveryKind::None => "none",
             DeliveryKind::Deleted => "deleted",
             DeliveryKind::Command => "command",
+            DeliveryKind::Pending => "pending",
+            DeliveryKind::Discarded => "discarded",
         }
     }
 
@@ -204,9 +212,23 @@ impl DeliveryKind {
             "none" => Some(DeliveryKind::None),
             "deleted" => Some(DeliveryKind::Deleted),
             "command" => Some(DeliveryKind::Command),
+            "pending" => Some(DeliveryKind::Pending),
+            "discarded" => Some(DeliveryKind::Discarded),
             _ => None,
         }
     }
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: TextInsertion, insert_text_result
+ * WHAT:  Where an explicitly inserted text landed, and why it only reached
+ *        the clipboard when it did.
+ * WHERE: Returned by the insert_text command (session/review.rs).
+ */
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct TextInsertion {
+    pub delivery: DeliveryKind,
+    pub reason: Option<String>,
 }
 
 /**

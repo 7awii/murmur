@@ -15,6 +15,9 @@ mod delivery_record;
 pub mod engine_state;
 pub mod last_delivery;
 pub mod live_transcript;
+pub mod review;
+#[cfg(test)]
+mod review_tests;
 pub mod machine;
 
 #[cfg(test)]

@@ -443,6 +443,13 @@ fn build_capabilities() -> Vec<Capability> {
                     ),
                     OsPermission::Accessibility,
                 ),
+                toggle(
+                    keys::REVIEW_BEFORE_PASTE,
+                    "Review before pasting",
+                    "Hold each dictation in the chat window and paste it only when you press Insert. Set it per app to review only where it matters.",
+                    SettingSection::Output,
+                    false,
+                ),
                 needs_permission(
                     toggle(
                         keys::RESTORE_CLIPBOARD,
@@ -853,6 +860,7 @@ mod tests {
             keys::FINALIZE_TIMEOUT_MS,
             keys::OUTPUT_LANGUAGE,
             keys::AUTO_PASTE,
+            keys::REVIEW_BEFORE_PASTE,
             keys::RESTORE_CLIPBOARD,
             keys::PASTE_DELAY_MS,
             keys::CLIPBOARD_RESTORE_DELAY_MS,

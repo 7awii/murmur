@@ -241,6 +241,18 @@ impl AppState {
         *self.published_state.lock() = state;
     }
 
+    /// The borrowed view session/review.rs acts through — the same one the
+    /// delivery worker's voice commands use.
+    pub fn command_view(&self) -> CommandView<'_> {
+        CommandView {
+            db: &self.db,
+            injector: self.ports.injector.as_ref(),
+            events: self.ports.events.as_ref(),
+            conversations: &self.conversations,
+            ledger: &self.ledger,
+        }
+    }
+
     /// The narrowed view the session actor runs on. Shares this state's Arcs.
     pub fn session_context(&self) -> SessionContext {
         SessionContext {

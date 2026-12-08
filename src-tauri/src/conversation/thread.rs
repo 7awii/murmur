@@ -52,13 +52,14 @@ impl ConversationFeed {
  *        no longer exist.
  */
 pub(super) fn resolve_message(db: &Database, stored: StoredMessage) -> AppResult<Option<ConversationMessage>> {
-    let (text, delivery) = match stored.kind {
+    let (text, delivery, target_app) = match stored.kind {
         MessageKind::TranscriptFinal => {
             let linked = match &stored.session_id {
                 Some(session_id) => sessions::get_session(db, session_id)?,
                 None => None,
             };
             let delivery = linked.as_ref().map(|summary| summary.delivery);
+            let target_app = linked.as_ref().and_then(|summary| summary.app_bundle_id.clone());
             let words = match (linked.and_then(|summary| summary.final_text), stored.span) {
                 (Some(text), None) => Some(text),
                 (Some(text), Some(span)) => usize::try_from(span.start)
@@ -69,12 +70,12 @@ pub(super) fn resolve_message(db: &Database, stored: StoredMessage) -> AppResult
                 (None, _) => None,
             };
             match words {
-                Some(text) if !text.trim().is_empty() => (text, delivery),
+                Some(text) if !text.trim().is_empty() => (text, delivery, target_app),
                 _ => return Ok(None),
             }
         }
-        MessageKind::TranscriptCancelled | MessageKind::TranscriptLive => (String::new(), None),
-        MessageKind::User | MessageKind::Ai => (stored.text.unwrap_or_default(), None),
+        MessageKind::TranscriptCancelled | MessageKind::TranscriptLive => (String::new(), None, None),
+        MessageKind::User | MessageKind::Ai => (stored.text.unwrap_or_default(), None, None),
     };
 
     Ok(Some(ConversationMessage {
@@ -86,6 +87,7 @@ pub(super) fn resolve_message(db: &Database, stored: StoredMessage) -> AppResult
         language: stored.language,
         created_at: stored.created_at,
         delivery,
+        target_app,
     }))
 }
 

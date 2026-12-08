@@ -43,7 +43,7 @@ use crate::session::settings_view::SessionSettings;
 use crate::session::voice_commands;
 use crate::telemetry::latency::LatencyRecorder;
 use crate::types::{
-    DeliveryKind, LanguageCode, LastDelivery, LatencyStage, SessionId,
+    DeliveryKind, LanguageCode, LatencyStage, SessionId,
 };
 
 /**
@@ -197,6 +197,21 @@ async fn deliver(ctx: &SessionContext, pending: PendingDelivery) {
         return;
     }
 
+    // Review before paste: nothing is pasted. The row is written Pending and
+    // the chat shows the dictation with Insert / Copy / Discard (review.rs).
+    if settings.review_before_paste {
+        persist(
+            &ctx.db,
+            &session_id,
+            &latency,
+            Outcome::delivered(DeliveryKind::Pending),
+            started_at,
+            Some((raw, final_text.clone(), language.clone())),
+        );
+        ctx.live_text().publish_final(&session_id, final_text, language);
+        return;
+    }
+
     let paste_target = target.clone();
 
     let outcome = {
@@ -238,13 +253,7 @@ async fn deliver(ctx: &SessionContext, pending: PendingDelivery) {
 
     // Only a real paste into a known app can be taken back by "delete that".
     if let (DeliveryKind::Pasted, Some(app)) = (delivery, paste_target) {
-        ctx.ledger.record_paste(LastDelivery {
-            session_id: session_id.clone(),
-            target_bundle_id: app.bundle_id,
-            target_name: app.name,
-            grapheme_count: voice_commands::grapheme_count(&final_text),
-            delivered_at: Instant::now(),
-        });
+        ctx.ledger.record_pasted_text(&session_id, &app, &final_text);
     }
 
     let word_count = final_text.split_whitespace().count() as u32;

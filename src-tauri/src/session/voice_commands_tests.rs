@@ -26,7 +26,7 @@ use crate::types::{
     SessionOutcome, ERASE_WINDOW,
 };
 
-const NOTES: &str = "com.apple.Notes";
+pub(super) const NOTES: &str = "com.apple.Notes";
 
 // ── detection ────────────────────────────────────────────────────────────
 
@@ -132,19 +132,22 @@ fn another_app_in_front_is_refused_and_named() {
 
 // ── the command, end to end ──────────────────────────────────────────────
 
-/// Records keystrokes instead of sending them; `front` is the app in front.
-struct FakeKeyboard {
+/// Records keystrokes and pastes instead of sending them; `front` is the app
+/// in front. Shared with review_tests.rs.
+pub(super) struct FakeKeyboard {
     front: &'static str,
-    erased: Mutex<Vec<usize>>,
-    undone: Mutex<usize>,
+    pub(super) erased: Mutex<Vec<usize>>,
+    pub(super) undone: Mutex<usize>,
+    pub(super) pasted: Mutex<Vec<InjectionRequest>>,
 }
 
 impl FakeKeyboard {
-    fn in_front(front: &'static str) -> Self {
+    pub(super) fn in_front(front: &'static str) -> Self {
         Self {
             front,
             erased: Mutex::new(Vec::new()),
             undone: Mutex::new(0),
+            pasted: Mutex::new(Vec::new()),
         }
     }
 }
@@ -163,7 +166,8 @@ impl TextInjector for FakeKeyboard {
     fn last_external_app(&self) -> Option<FrontmostApp> {
         None
     }
-    fn deliver(&self, _request: &InjectionRequest) -> AppResult<InjectionOutcome> {
+    fn deliver(&self, request: &InjectionRequest) -> AppResult<InjectionOutcome> {
+        self.pasted.lock().push(request.clone());
         Ok(InjectionOutcome {
             delivery: DeliveryKind::Pasted,
             reason: None,
@@ -180,7 +184,8 @@ impl TextInjector for FakeKeyboard {
     }
 }
 
-fn delivered_session(db: &Database) -> AppResult<SessionId> {
+/// A finished dictation for Notes, its words delivered as `delivery`.
+pub(super) fn finished_session(db: &Database, delivery: DeliveryKind) -> AppResult<SessionId> {
     let id = SessionId("s1".into());
     sessions::create_session(
         db,
@@ -203,7 +208,7 @@ fn delivered_session(db: &Database) -> AppResult<SessionId> {
             raw_text: Some("hello there".into()),
             final_text: Some("Hello there.".into()),
             word_count: Some(2),
-            delivery: DeliveryKind::Pasted,
+            delivery,
             error_code: None,
             error_message: None,
         },
@@ -233,7 +238,7 @@ fn run(
 #[test]
 fn delete_that_erases_the_paste_and_marks_it_deleted_once() -> AppResult<()> {
     let db = Database::open_in_memory()?;
-    let id = delivered_session(&db)?;
+    let id = finished_session(&db, DeliveryKind::Pasted)?;
     let ledger = DeliveryLedger::new();
     ledger.record_paste(pasted(Instant::now()));
     let keyboard = FakeKeyboard::in_front(NOTES);
@@ -255,7 +260,7 @@ fn delete_that_erases_the_paste_and_marks_it_deleted_once() -> AppResult<()> {
 #[test]
 fn undo_sends_command_z_instead_of_backspaces() -> AppResult<()> {
     let db = Database::open_in_memory()?;
-    delivered_session(&db)?;
+    finished_session(&db, DeliveryKind::Pasted)?;
     let ledger = DeliveryLedger::new();
     ledger.record_paste(pasted(Instant::now()));
     let keyboard = FakeKeyboard::in_front(NOTES);
@@ -269,7 +274,7 @@ fn undo_sends_command_z_instead_of_backspaces() -> AppResult<()> {
 #[test]
 fn a_refused_command_presses_nothing_and_keeps_the_record() -> AppResult<()> {
     let db = Database::open_in_memory()?;
-    let id = delivered_session(&db)?;
+    let id = finished_session(&db, DeliveryKind::Pasted)?;
     let ledger = DeliveryLedger::new();
     ledger.record_paste(pasted(Instant::now()));
     let keyboard = FakeKeyboard::in_front("com.apple.Safari");
