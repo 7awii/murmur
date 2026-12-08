@@ -115,3 +115,30 @@ const chartDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "num
 export function formatChartDate(date: string): string {
   return chartDate.format(new Date(`${date}T00:00:00`));
 }
+
+const dividerTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const dividerDay = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" });
+const dividerDayWithYear = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+const dayWords = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: formatDividerTime, dictation-divider, feed-timestamp
+ * WHAT:  An epoch-ms moment as the label of a dictation's divider in the chat:
+ *        "today, 2:03 PM", "yesterday, 9:12 AM", "Mon, Dec 8, 2:03 PM", with
+ *        the year only when it is not this one.
+ * WHY:   A continuous feed is read by when things were said; a relative "3 days
+ *        ago" drifts while the window stays open and cannot be told apart from
+ *        its neighbours, so the clock time is always shown. The day words come
+ *        from Intl so they follow the user's locale.
+ * WHERE: The dictation divider in src/app/chat.
+ */
+export function formatDividerTime(epochMs: number, now: number = Date.now()): string {
+  const at = new Date(epochMs);
+  const today = new Date(now);
+  const startOf = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const days = Math.round((startOf(at) - startOf(today)) / 86_400_000);
+  const time = dividerTime.format(at);
+  if (days === 0 || days === -1) return `${dayWords.format(days, "day")}, ${time}`;
+  const day = at.getFullYear() === today.getFullYear() ? dividerDay.format(at) : dividerDayWithYear.format(at);
+  return `${day}, ${time}`;
+}

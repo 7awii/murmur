@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: services, sessions, settings, metrics, dictionary,
- *   stats
+ *   stats, conversations, conversation_messages
  * WHAT:  Barrel for the database layer. Every function here is pure SQLite.
  * WHY:   Services are the ONLY layer that touches the database, and they hold
  *        no business rules, no orchestration, and never call each other. That
@@ -11,6 +11,8 @@
  *        `use crate::services::sessions` so call sites read as `sessions::get`.
  */
 
+pub mod conversation_messages;
+pub mod conversations;
 pub mod dictionary;
 pub mod metrics;
 pub mod profiles;

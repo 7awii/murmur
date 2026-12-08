@@ -99,6 +99,7 @@
             start_ms: 0,
             end_ms,
             kind,
+            speech_ms: end_ms,
         }
     }
 
@@ -473,6 +474,7 @@
             start_ms: 0,
             end_ms: 6000,
             kind: ChunkKind::Tail,
+            speech_ms: 6000,
         };
 
         // 1. Auto-detect.
@@ -496,4 +498,114 @@
         let has_arabic = |s: &str| s.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
         assert!(has_arabic(&pinned_text), "pinning to Arabic must return Arabic script, got {pinned_text:?}");
         assert!(has_arabic(&auto_text), "auto-detect must return Arabic script, got {auto_text:?}");
+    }
+
+    /// The detection log line (share, margin, settled) on the test output, so
+    /// a live run shows the evidence and not only the verdict.
+    fn show_detection_logs() {
+        let _ = tracing_subscriber::fmt()
+            .with_test_writer()
+            .with_env_filter("murmur_lib=info")
+            .try_init();
+    }
+
+    fn among(codes: &[&str]) -> TranscribeRequest {
+        TranscribeRequest {
+            language: LanguageHint::AutoAmong {
+                languages: codes.iter().map(|code| LanguageCode((*code).into())).collect(),
+            },
+            prompt: None,
+        }
+    }
+
+    fn has_arabic(text: &str) -> bool {
+        text.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c))
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: english_among_english_arabic,
+     *   detection_does_not_depend_on_the_previous_decode, stale_audio_ctx
+     * WHAT:  English speech with "My languages" = [ar, en] must detect as
+     *        English and decode as English, whatever decode ran on the pooled
+     *        state before it.
+     * WHY:   Ticket #25. whisper.cpp's detector encodes with the PREVIOUS
+     *        decode's `audio_ctx`; on an Intel Mac that is always a reduced,
+     *        unrelated one, and English came back pinned to "ar" — rendered as
+     *        Arabic text ending in "وشكرا لكم على المشاهدة". Arabic is listed
+     *        first so the history tie-break cannot rescue a wrong detection:
+     *        this asserts the detection itself.
+     * WHERE: Guards adapters/whisper/detection.rs end to end.
+     */
+    #[test]
+    fn english_is_detected_among_english_and_arabic_whatever_ran_before() {
+        let _guard = testing::engine_lock();
+        let Some(engine) = testing::shared_engine() else {
+            eprintln!("skipped: no model");
+            return;
+        };
+        let Some(speech) = testing::synthesise_speech(
+            "I am thinking of adding a feature to the app, an animated icon that appears on top of every screen while I dictate.",
+            "english_among",
+        ) else {
+            eprintln!("skipped: could not synthesise a speech fixture");
+            return;
+        };
+        show_detection_logs();
+
+        // Previous decodes that leave very different encoder contexts behind:
+        // a one-second fragment (the 256 floor) and the full sentence.
+        let short: Vec<f32> = speech.iter().take(TARGET_SAMPLE_RATE as usize).copied().collect();
+        let primers = [chunk(short, ChunkKind::Tail), chunk(speech.clone(), ChunkKind::Interior)];
+
+        let mut settled = Vec::new();
+        for primer in &primers {
+            engine.transcribe(primer, &english()).expect("primer decodes");
+            let out = engine
+                .transcribe(&chunk(speech.clone(), ChunkKind::Interior), &among(&["ar", "en"]))
+                .expect("decode");
+            let text: String = out.iter().map(|s| s.text.as_str()).collect();
+            let language = out.first().and_then(|s| s.language.clone());
+            eprintln!("after a {}ms decode: lang={language:?} text={text:?}", primer.end_ms);
+
+            assert_eq!(language, Some(LanguageCode("en".into())), "English detected as {language:?}");
+            assert!(!has_arabic(&text), "English speech came back in Arabic: {text:?}");
+            settled.push(out.first().is_some_and(|s| s.language_settled));
+        }
+        assert!(
+            settled.iter().all(|s| *s == settled[0]),
+            "the verdict changed with the previous decode: {settled:?}"
+        );
+    }
+
+    /**
+     * WHAT:  Arabic speech among [en, ar] still comes back Arabic, with English
+     *        listed first.
+     * WHY:   The tie-break toward the most-used language must never swallow a
+     *        language the user genuinely spoke.
+     * WHERE: Guards adapters/whisper/language.rs::judge_among end to end.
+     */
+    #[test]
+    fn arabic_is_detected_among_english_and_arabic_with_english_preferred() {
+        let _guard = testing::engine_lock();
+        let Some(engine) = testing::shared_engine() else {
+            eprintln!("skipped: no model");
+            return;
+        };
+        let Some(samples) = testing::synthesise_speech_with_voice(
+            "مرحبا، هذا اختبار للنظام باللغة العربية. أتمنى أن يعمل بشكل صحيح.",
+            "arabic_among",
+            Some("Majed"),
+        ) else {
+            eprintln!("skipped: no Arabic voice installed");
+            return;
+        };
+        show_detection_logs();
+
+        let out = engine
+            .transcribe(&chunk(samples, ChunkKind::Interior), &among(&["en", "ar"]))
+            .expect("decode");
+        let text: String = out.iter().map(|s| s.text.as_str()).collect();
+        eprintln!("lang={:?} text={text:?}", out.first().and_then(|s| s.language.clone()));
+        assert_eq!(out.first().and_then(|s| s.language.clone()), Some(LanguageCode("ar".into())));
+        assert!(has_arabic(&text), "Arabic speech came back as {text:?}");
     }

@@ -34,16 +34,31 @@ use crate::types::{
 use super::{build, run_session};
 
 /**
- * SOURCE OF TRUTH KEYWORDS: SlowEngine
- * WHAT:  An engine that returns one fixed segment per chunk after `delay`.
+ * SOURCE OF TRUTH KEYWORDS: SlowEngine, scripted_phrases
+ * WHAT:  An engine that returns one scripted segment per chunk after `delay`:
+ *        the Nth decode answers `phrases[N % len]`.
  * WHY:   Stands in for whisper on a machine whose realtime factor is below
- *        one — the measured 0.38–0.77 on an i9 MacBook Pro.
+ *        one — the measured 0.38–0.77 on an i9 MacBook Pro. Scripted rather
+ *        than fixed so the live-transcript tests can tell which decode an event
+ *        came from; a test that only needs words passes one phrase.
+ * WHERE: Used here and by the sibling live_transcript tests.
  */
-struct SlowEngine {
-    delay: Duration,
+pub(super) struct SlowEngine {
+    pub(super) delay: Duration,
+    pub(super) phrases: &'static [&'static str],
     /// The kind of every chunk decoded, so a test can prove its scenario
     /// actually happened rather than passing because it never did.
-    seen: Mutex<Vec<ChunkKind>>,
+    pub(super) seen: Mutex<Vec<ChunkKind>>,
+}
+
+impl SlowEngine {
+    pub(super) fn new(delay: Duration, phrases: &'static [&'static str]) -> Self {
+        Self {
+            delay,
+            phrases,
+            seen: Mutex::new(Vec::new()),
+        }
+    }
 }
 
 impl TranscriptionEngine for SlowEngine {
@@ -70,13 +85,23 @@ impl TranscriptionEngine for SlowEngine {
         chunk: &AudioChunk,
         _request: &TranscribeRequest,
     ) -> AppResult<Vec<TranscriptSegment>> {
-        self.seen.lock().push(chunk.kind);
+        let decoded = {
+            let mut seen = self.seen.lock();
+            seen.push(chunk.kind);
+            seen.len() - 1
+        };
         std::thread::sleep(self.delay);
+        let phrase = self
+            .phrases
+            .get(decoded % self.phrases.len().max(1))
+            .copied()
+            .unwrap_or_default();
         Ok(vec![TranscriptSegment {
-            text: "Every word I said before the pause.".into(),
+            text: phrase.into(),
             start_ms: chunk.start_ms,
             end_ms: chunk.end_ms,
             language: None,
+            language_settled: false,
         }])
     }
 }
@@ -108,10 +133,10 @@ async fn a_pause_before_stop_keeps_the_words_still_decoding() {
         eprintln!("skipped: could not synthesise speech");
         return;
     };
-    let engine = Arc::new(SlowEngine {
-        delay: Duration::from_secs(5),
-        seen: Mutex::new(Vec::new()),
-    });
+    let engine = Arc::new(SlowEngine::new(
+        Duration::from_secs(5),
+        &["Every word I said before the pause."],
+    ));
 
     let (harness, rx) =
         build(samples, Arc::clone(&engine) as Arc<dyn TranscriptionEngine>).expect("harness");

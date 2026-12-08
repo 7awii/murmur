@@ -21,7 +21,7 @@ pub const TARGET_SAMPLE_RATE: u32 = 16_000;
 pub const TARGET_CHANNELS: u16 = 1;
 
 /**
- * SOURCE OF TRUTH KEYWORDS: AudioChunk, ChunkKind
+ * SOURCE OF TRUTH KEYWORDS: AudioChunk, ChunkKind, speech_ms
  * WHAT:  A span of 16kHz mono f32 samples, tagged with where it sits in the
  *        session and whether it is the trailing fragment.
  * WHY:   The tail is marked explicitly because it is the only chunk on the
@@ -37,6 +37,10 @@ pub struct AudioChunk {
     pub start_ms: u64,
     pub end_ms: u64,
     pub kind: ChunkKind,
+    /// Voiced milliseconds the chunker's VAD measured in this chunk. How much
+    /// evidence a language detection on it rests on — see the worker's
+    /// MIN_LOCK_SPEECH_MS. Not the duration: pauses do not count.
+    pub speech_ms: u64,
 }
 
 impl AudioChunk {

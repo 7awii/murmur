@@ -1,6 +1,7 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: types, AudioChunk, SessionState, TranscriptSegment,
- *   EngineCapabilities, SettingValue, LatencyStage, DictionaryEntry
+ *   EngineCapabilities, SettingValue, LatencyStage, DictionaryEntry, LiveTranscript,
+ *   Conversation, ConversationMessage
  * WHAT:  Barrel for every shared type in the backend.
  * WHY:   One import path, and one place to look before writing a new type. The
  *        rule that types live only here is what keeps a second, subtly
@@ -10,29 +11,39 @@
  */
 
 pub mod audio;
+pub mod conversation;
 pub mod dictionary;
 pub mod engine;
 pub mod language;
 pub mod metrics;
 pub mod numeric;
+pub mod overlay;
 pub mod session;
 pub mod settings;
 pub mod transcript;
 
 pub use audio::{AudioChunk, AudioLevel, CaptureMode, ChunkKind, DeviceInfo, TARGET_SAMPLE_RATE};
+pub use conversation::{
+    Conversation, ConversationCursor, ConversationId, ConversationKind, ConversationMessage,
+    ConversationPage, ConversationThread, MessageId, MessageKind,
+};
 pub use dictionary::{DictionaryEntry, DictionaryId, MatchKind};
 pub use language::{language_label, language_options, LanguageOption, AUTO_LANGUAGE};
 pub use engine::{
     is_slow_hardware, DownloadProgress, EngineCapabilities, EngineFeature, EngineId,
-    LanguageSupport, ModelDescriptor, ModelId, ModelState, COMFORTABLE_REALTIME_FACTOR,
+    LanguageSupport, ModelDescriptor, ModelId, ModelState, recommended_model_id,
+    COMFORTABLE_REALTIME_FACTOR,
 };
 pub use metrics::{
     ActivityDay, LanguageCount, LatencyStage, LatencySummary, MetricSample, StatsSummary,
 };
+pub use overlay::{OverlayAnchor, OverlayKey, OverlayMaterial, OverlayPosition, ScreenArea};
 pub use session::{
     DeliveryKind, RecordingMode, SessionId, SessionOutcome, SessionState, SessionSummary,
 };
 pub use settings::{
     ChoiceSource, HotkeyBinding, KeyModifier, SettingChoice, SettingKind, SettingValue,
 };
-pub use transcript::{LanguageCode, LanguageHint, Transcript, TranscriptSegment};
+pub use transcript::{
+    LanguageCode, LanguageHint, LanguageVerdict, LiveTranscript, Transcript, TranscriptSegment,
+};

@@ -33,6 +33,7 @@ pub mod adapters;
 pub mod registry;
 
 // ── Domain ───────────────────────────────────────────────────────────────
+pub mod conversation;
 pub mod pipeline;
 pub mod services;
 pub mod session;
@@ -40,6 +41,7 @@ pub mod session;
 // ── Boundary ─────────────────────────────────────────────────────────────
 pub mod bootstrap;
 pub mod ipc;
+pub mod overlay;
 pub mod tray;
 
 use tauri::Manager;

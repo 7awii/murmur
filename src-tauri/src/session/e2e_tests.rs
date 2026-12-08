@@ -42,7 +42,8 @@ use crate::ports::events::EventSink;
 use crate::ports::injector::{FrontmostApp, InjectionOutcome, InjectionRequest, TextInjector};
 use crate::ports::permissions::{OsPermission, PermissionProvider, PermissionState};
 use crate::types::{
-    AudioLevel, DeliveryKind, DeviceInfo, DownloadProgress, SessionState, TARGET_SAMPLE_RATE,
+    AudioLevel, DeliveryKind, DeviceInfo, DownloadProgress, LiveTranscript, SessionState,
+    TARGET_SAMPLE_RATE,
 };
 
 use super::actor::SessionActor;
@@ -133,7 +134,11 @@ impl TextInjector for CapturingInjector {
         Some(FrontmostApp {
             bundle_id: "com.apple.Terminal".into(),
             name: "Terminal".into(),
+            is_self: false,
         })
+    }
+    fn last_external_app(&self) -> Option<FrontmostApp> {
+        None
     }
     fn deliver(&self, request: &InjectionRequest) -> AppResult<InjectionOutcome> {
         *self.delivered.lock() = Some(request.text.clone());
@@ -156,11 +161,25 @@ struct RecordingEventSink {
     deliveries: Mutex<Vec<(u32, crate::types::DeliveryKind)>>,
     states: Mutex<Vec<SessionState>>,
     pill_visible: Mutex<Vec<bool>>,
+    /// Every live-transcript event, in emission order.
+    transcripts: Mutex<Vec<LiveTranscript>>,
+    /// Every conversation message upsert, in emission order.
+    messages: Mutex<Vec<crate::types::ConversationMessage>>,
 }
 
 impl EventSink for RecordingEventSink {
     fn transcript_delivered(&self, word_count: u32, delivery: crate::types::DeliveryKind) {
         self.deliveries.lock().push((word_count, delivery));
+    }
+
+    fn transcript_updated(&self, transcript: &LiveTranscript) {
+        self.transcripts.lock().push(transcript.clone());
+    }
+
+    fn conversation_updated(&self, _conversation: &crate::types::Conversation) {}
+
+    fn message_upserted(&self, message: &crate::types::ConversationMessage) {
+        self.messages.lock().push(message.clone());
     }
 
     fn session_state_changed(&self, state: &SessionState) {
@@ -395,6 +414,12 @@ async fn await_delivery(harness: &Harness) {
 
 /// Timing tests with a fake engine slower than speech. See its header.
 mod slow_engine;
+
+/// The live-transcript event stream, driven by the scripted slow engine.
+mod live_transcript;
+
+/// The conversation feed behind the real actor: final link and cancel marker.
+mod conversation;
 
 #[cfg(test)]
 mod tests {
@@ -714,6 +739,17 @@ mod tests {
         assert!(
             visibility.first() == Some(&true),
             "the pill must appear as soon as the session starts"
+        );
+        // Recording ticks every 100ms re-emit the state; each one used to
+        // re-show the pill on the main thread. Only an edge may reach it.
+        assert_eq!(
+            visibility.iter().filter(|shown| **shown).count(),
+            1,
+            "a recording's ticks must produce exactly one show, got {visibility:?}"
+        );
+        assert!(
+            visibility.windows(2).all(|pair| pair[0] != pair[1]),
+            "visibility must only be told about changes, got {visibility:?}"
         );
 
         let states = harness.events.states.lock().clone();

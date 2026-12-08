@@ -35,9 +35,9 @@ use crate::error::AppError;
 use crate::ipc::context::SessionContext;
 use crate::pipeline::assembler::Assembler;
 use crate::ports::injector::InjectionRequest;
-use crate::ports::enhancer::EnhanceContext;
 use crate::services;
 use crate::session::machine::SessionEvent;
+use crate::session::live_transcript;
 use crate::session::settings_view::SessionSettings;
 use crate::telemetry::latency::{now_ms, LatencyRecorder};
 use crate::types::{
@@ -73,6 +73,9 @@ pub struct PendingDelivery {
      */
     pub heard_nothing_at_all: bool,
     pub peak_amplitude: f32,
+    /// The app the words are pasted back into, chosen at the start
+    /// (session/target.rs).
+    pub target: Option<crate::ports::FrontmostApp>,
 }
 
 /// A recording with everything decoded, queued for its turn to be delivered.
@@ -117,6 +120,7 @@ async fn deliver(ctx: &SessionContext, pending: PendingDelivery) {
         finalize_started,
         heard_nothing_at_all,
         peak_amplitude,
+        target,
     } = pending;
 
     let raw = {
@@ -143,6 +147,7 @@ async fn deliver(ctx: &SessionContext, pending: PendingDelivery) {
                 started_at,
                 None,
             );
+            ctx.live_text().publish_discarded(&session_id);
             return;
         }
 
@@ -154,38 +159,15 @@ async fn deliver(ctx: &SessionContext, pending: PendingDelivery) {
             started_at,
             None,
         );
+        ctx.live_text().publish_discarded(&session_id);
         return;
     }
 
-    let language = assembler
-        .language()
-        .map(|l| LanguageCode(l.to_string()))
-        .or(detected_language);
-
-    let dictionary = services::dictionary::enabled_entries(&ctx.db).unwrap_or_default();
-
-    let context = EnhanceContext {
-        language: language.clone(),
-        dictionary,
-        strip_fillers: settings.strip_fillers,
-        expand_spoken_commands: settings.spoken_commands,
-        normalise_punctuation: settings.normalise_punctuation,
-        capitalise_sentences: settings.capitalise_sentences,
-        apply_corrections: settings.apply_corrections,
-    };
+    let language = live_transcript::resolve_language(&assembler, detected_language.as_ref());
 
     let final_text = {
         let _timer = latency.stage_timer(LatencyStage::Enhance);
-        ctx.ports
-            .enhancer
-            .enhance(&raw, &context)
-            .unwrap_or_else(|err| {
-                // Enhancement is polish. If it fails the words are still
-                // correct, and shipping the raw transcript beats shipping
-                // nothing.
-                tracing::warn!(error = %err, "enhancement failed; delivering raw text");
-                raw.clone()
-            })
+        ctx.live_text().render_text(&raw, &settings, language.clone())
     };
 
     let outcome = {
@@ -196,6 +178,7 @@ async fn deliver(ctx: &SessionContext, pending: PendingDelivery) {
             restore_clipboard: settings.restore_clipboard,
             paste_delay_ms: settings.paste_delay_ms,
             clipboard_restore_delay_ms: settings.clipboard_restore_delay_ms,
+            target,
         })
     };
 
@@ -239,8 +222,12 @@ async fn deliver(ctx: &SessionContext, pending: PendingDelivery) {
         &latency,
         Outcome::delivered(delivery),
         started_at,
-        Some((raw, final_text, language)),
+        Some((raw, final_text.clone(), language.clone())),
     );
+    // After persist, not before: the conversation feed links a final message
+    // to this History row instead of copying its words, so the row has to
+    // exist by the time anyone hears the session ended (conversation/feed.rs).
+    ctx.live_text().publish_final(&session_id, final_text, language);
 }
 
 /**

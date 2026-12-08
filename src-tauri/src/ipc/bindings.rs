@@ -50,6 +50,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::history::clear_history,
             commands::history::purge_history,
             commands::history::export_history,
+            // Conversations
+            commands::conversations::list_conversations,
+            commands::conversations::get_conversation,
+            commands::conversations::list_conversation_page,
             commands::files::save_text_file,
             // Settings and the registry mirror
             commands::settings::get_settings,
@@ -80,6 +84,11 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::system::request_permission,
             commands::system::open_privacy_pane,
             commands::system::list_input_devices,
+            // Overlays
+            commands::overlays::bubble_click,
+            commands::overlays::hide_bubble,
+            commands::overlays::close_chat,
+            commands::overlays::open_settings,
             // Updates
             commands::updates::get_app_version,
             commands::updates::check_for_update,
@@ -88,6 +97,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         .events(collect_events![
             events::SessionStateChanged,
             events::TranscriptDelivered,
+            events::TranscriptUpdated,
+            events::ConversationUpdated,
+            events::MessageUpserted,
             events::PermissionsChanged,
             events::AudioLevelChanged,
             events::ModelDownloadProgress,

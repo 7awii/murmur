@@ -22,6 +22,7 @@
 
 pub mod capability;
 pub mod keys;
+pub mod overlays;
 
 #[cfg(test)]
 mod icons;
@@ -172,6 +173,29 @@ fn needs_permission(mut def: SettingDef, permission: OsPermission) -> SettingDef
 fn advanced(mut def: SettingDef) -> SettingDef {
     def.advanced = true;
     def
+}
+
+/**
+ * WHAT:  An internal setting holding where a draggable overlay was left.
+ * WHY:   Text, parsed strictly by OverlayPosition::from_setting, so a corrupt
+ *        value is ignored rather than used. Empty means "never moved".
+ */
+fn remembered_position(key: &str, label: &str) -> SettingDef {
+    internal(SettingDef {
+        key: text(key),
+        label: text(label),
+        description: text("Where this floating window was last left."),
+        section: SettingSection::General,
+        kind: SettingKind::Text {
+            placeholder: None,
+            max_len: Some(48),
+        },
+        default: SettingValue::Text(String::new()),
+        requires_engine: vec![],
+        requires_permission: vec![],
+        advanced: false,
+        internal: false,
+    })
 }
 
 /// Marks a setting as app state rather than a preference. See SettingDef.
@@ -578,6 +602,44 @@ fn build_capabilities() -> Vec<Capability> {
             ))],
         },
         Capability {
+            key: CapabilityKey::Conversations,
+            name: text("Conversations"),
+            description: text("Each dictation as a thread, live while you speak, on this machine only."),
+            requires: vec![],
+            engine_needs: vec![],
+            // Shown in its own window, not the dashboard sidebar.
+            nav: None,
+            hotkey: None,
+            metrics: vec![],
+            settings: vec![],
+        },
+        /*
+         * SOURCE OF TRUTH KEYWORDS: overlays_capability
+         * The floating windows themselves are declared in registry/overlays.rs;
+         * this entry owns their settings. Positions are internal app state.
+         */
+        Capability {
+            key: CapabilityKey::Overlays,
+            name: text("Floating windows"),
+            description: text("The pill, the bubble and the chat window, above every app."),
+            requires: vec![],
+            engine_needs: vec![],
+            nav: None,
+            hotkey: None,
+            metrics: vec![],
+            settings: vec![
+                toggle(
+                    keys::BUBBLE_ENABLED,
+                    "Floating bubble",
+                    "A small bubble above every app, even full-screen ones. Click to dictate, double-click for the live transcript, drag to move.",
+                    SettingSection::General,
+                    false,
+                ),
+                remembered_position(keys::OVERLAY_BUBBLE_POSITION, "Bubble position"),
+                remembered_position(keys::OVERLAY_CHAT_POSITION, "Chat window position"),
+            ],
+        },
+        Capability {
             key: CapabilityKey::Updates,
             name: text("Updates"),
             description: text("Signed updates from GitHub Releases."),
@@ -721,7 +783,14 @@ mod tests {
             .filter(|def| def.internal)
             .map(|def| def.key.as_str())
             .collect();
-        assert_eq!(internal, vec![keys::ONBOARDING_COMPLETE]);
+        assert_eq!(
+            internal,
+            vec![
+                keys::ONBOARDING_COMPLETE,
+                keys::OVERLAY_BUBBLE_POSITION,
+                keys::OVERLAY_CHAT_POSITION
+            ]
+        );
     }
 
     #[test]
@@ -753,6 +822,9 @@ mod tests {
             keys::BASELINE_WPM,
             keys::CHECK_UPDATES,
             keys::ONBOARDING_COMPLETE,
+            keys::OVERLAY_BUBBLE_POSITION,
+            keys::OVERLAY_CHAT_POSITION,
+            keys::BUBBLE_ENABLED,
         ] {
             assert!(
                 setting_def(key).is_some(),

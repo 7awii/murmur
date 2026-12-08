@@ -20,6 +20,9 @@ export const commands = {
 	clearHistory: () => typedError<number, AppError>(__TAURI_INVOKE("clear_history")),
 	purgeHistory: (input: PurgeHistoryInput) => typedError<number, AppError>(__TAURI_INVOKE("purge_history", { input })),
 	exportHistory: (input: ExportHistoryInput) => typedError<string, AppError>(__TAURI_INVOKE("export_history", { input })),
+	listConversations: (input: ListConversationsInput) => typedError<Conversation[], AppError>(__TAURI_INVOKE("list_conversations", { input })),
+	getConversation: (input: ConversationIdInput) => typedError<ConversationThread, AppError>(__TAURI_INVOKE("get_conversation", { input })),
+	listConversationPage: (input: ConversationPageInput) => typedError<ConversationPage, AppError>(__TAURI_INVOKE("list_conversation_page", { input })),
 	/**
 	 * 
 	 *  * WHAT:  Shows a save dialog and writes the text to whatever the user picks.
@@ -55,6 +58,45 @@ export const commands = {
 	listInputDevices: () => typedError<DeviceInfo[], AppError>(__TAURI_INVOKE("list_input_devices")),
 	/**
 	 * 
+	 *  * WHAT:  One click on the bubble.
+	 *  * WHY:   Logs the frontmost app at the click and again shortly after: the two
+	 *  *        must match, which is the proof that the bubble is a non-activating
+	 *  *        panel and the paste target kept focus.
+	 *  * WHERE: Bubble.tsx, on every primary-button click.
+	 *  
+	 */
+	bubbleClick: (input: BubbleClickInput) => typedError<null, AppError>(__TAURI_INVOKE("bubble_click", { input })),
+	/**
+	 * 
+	 *  * WHAT:  "Hide bubble" from the bubble's menu.
+	 *  * WHY:   Turns `bubble.enabled` off rather than hiding the window, so the
+	 *  *        setting stays the one thing that decides whether the bubble exists —
+	 *  *        and the Settings toggle brings it back. The settings watcher in
+	 *  *        bootstrap hides it on the change.
+	 *  
+	 */
+	hideBubble: () => typedError<null, AppError>(__TAURI_INVOKE("hide_bubble")),
+	/**
+	 * 
+	 *  * WHAT:  Closes the chat window: its ×, Escape inside it, and "Close chat" in
+	 *  *        the bubble's menu.
+	 *  * WHY:   Through the overlay owner's hide, the only hide path an overlay has.
+	 *  *        Its open/closed state is not remembered: the chat starts closed at
+	 *  *        every launch.
+	 *  
+	 */
+	closeChat: () => typedError<null, AppError>(__TAURI_INVOKE("close_chat")),
+	/**
+	 * 
+	 *  * WHAT:  "Open Settings" from the bubble's menu: the dashboard, on Settings.
+	 *  * WHY:   The route comes from the Settings capability's nav entry in the
+	 *  *        registry, and the dashboard routes by its URL hash, which is
+	 *  *        addressable from outside the frontend (see use-hash-route.ts).
+	 *  
+	 */
+	openSettings: () => typedError<null, AppError>(__TAURI_INVOKE("open_settings")),
+	/**
+	 * 
 	 *  * WHAT:  The running version, with no network request.
 	 *  * WHY:   Separate from check_for_update on purpose: that answer is absent when
 	 *  *        the user has turned checks off and is an error when offline or before
@@ -71,6 +113,8 @@ export const commands = {
 /** Events */
 export const events = {
 	audioLevelChanged: makeEvent<AudioLevelChanged>("audio-level-changed"),
+	conversationUpdated: makeEvent<ConversationUpdated>("conversation-updated"),
+	messageUpserted: makeEvent<MessageUpserted>("message-upserted"),
 	modelDownloadProgress: makeEvent<ModelDownloadProgress>("model-download-progress"),
 	modelStateChanged: makeEvent<ModelStateChanged>("model-state-changed"),
 	onboardingProgress: makeEvent<OnboardingProgress>("onboarding-progress"),
@@ -78,6 +122,7 @@ export const events = {
 	sessionStateChanged: makeEvent<SessionStateChanged>("session-state-changed"),
 	settingsChanged: makeEvent<SettingsChanged>("settings-changed"),
 	transcriptDelivered: makeEvent<TranscriptDelivered>("transcript-delivered"),
+	transcriptUpdated: makeEvent<TranscriptUpdated>("transcript-updated"),
 	updateAvailable: makeEvent<UpdateAvailable>("update-available"),
 };
 
@@ -153,6 +198,11 @@ export type AudioLevelChanged = {
 	level: AudioLevel,
 };
 
+export type BubbleClickInput = {
+	/**  The browser's click count (MouseEvent.detail): 1, then 2 on a double. */
+	count: number,
+};
+
 /**
  * 
  *  * SOURCE OF TRUTH KEYWORDS: Capability
@@ -190,7 +240,11 @@ export type CapabilityKey =
 /**  The core loop: hotkey, record, transcribe, deliver. */
 "DICTATION" | "HISTORY" | "STATS" | "DICTIONARY" | "MODELS" | "SETTINGS" | "ONBOARDING" | "UPDATES" | 
 /**  A page that exists to say there is nothing to pay for. */
-"BILLING";
+"BILLING" | 
+/**  Threads of dictations — and later meetings and AI replies. */
+"CONVERSATIONS" | 
+/**  Floating windows over every app: the pill, the bubble, the chat. */
+"OVERLAYS";
 
 /**
  * 
@@ -212,6 +266,122 @@ export type ChoiceSource = "INPUT_DEVICES" | "MODELS" |
  *  the UI offering Hindi on an engine that cannot speak it.
  */
 "LANGUAGES";
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: Conversation
+ *  * WHAT:  One thread. Timestamps are epoch milliseconds.
+ *  * WHERE: Listed newest-updated first by list_conversations.
+ *  
+ */
+export type Conversation = {
+	id: ConversationId,
+	kind: ConversationKind,
+	title: string,
+	created_at: number,
+	updated_at: number,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ConversationCursor, older_page, feed_cursor
+ *  * WHAT:  Where the next older page of the continuous feed starts: the oldest
+ *  *        conversation already loaded.
+ *  * WHY:   A keyset, not an offset. New dictations arrive at the newest end
+ *  *        while the reader scrolls up; an offset would shift under them and
+ *  *        repeat or skip a dictation. The id breaks ties between equal times.
+ *  * WHERE: Returned inside ConversationPage; sent back by list_conversation_page.
+ *  
+ */
+export type ConversationCursor = {
+	created_at: number,
+	id: ConversationId,
+};
+
+/**  Stable identity of a conversation. */
+export type ConversationId = string;
+
+export type ConversationIdInput = {
+	id: ConversationId,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ConversationKind, default_title
+ *  * WHAT:  What started a conversation.
+ *  * WHY:   Meeting is declared now, unused, so the stored column and the
+ *  *        generated TypeScript union already have room for it.
+ *  * WHERE: The `kind` column on conversations.
+ *  
+ */
+export type ConversationKind = "DICTATION" | "MEETING";
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ConversationMessage
+ *  * WHAT:  One message in a thread, as a view renders it.
+ *  * WHY:   `text` is always the resolved text: for a final transcript it is read
+ *  *        from the History row named by `session_id`, never stored twice.
+ *  * WHERE: Pushed by MessageUpserted; returned inside ConversationThread.
+ *  
+ */
+export type ConversationMessage = {
+	id: MessageId,
+	conversation_id: ConversationId,
+	kind: MessageKind,
+	text: string,
+	session_id: SessionId | null,
+	language: LanguageCode | null,
+	created_at: number,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ConversationPage, continuous_feed
+ *  * WHAT:  One page of the continuous chat: whole conversations, oldest first,
+ *  *        and the cursor for the page before them (None when this page reaches
+ *  *        the first dictation).
+ *  * WHERE: Built by conversation/page.rs; returned by list_conversation_page.
+ *  
+ */
+export type ConversationPage = {
+	threads: ConversationThread[],
+	older: ConversationCursor | null,
+};
+
+export type ConversationPageInput = {
+	/**  Where the previous page ended; None for the newest page. */
+	before: ConversationCursor | null,
+	limit: number,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ConversationThread
+ *  * WHAT:  A conversation and its messages, oldest first.
+ *  * WHERE: Returned by get_conversation.
+ *  
+ */
+export type ConversationThread = {
+	conversation: Conversation,
+	messages: ConversationMessage[],
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ConversationUpdated
+ *  * WHAT:  A conversation was created, or its updated_at moved because a message
+ *  *        was persisted in it.
+ *  * WHY:   Wraps the domain type, like TranscriptUpdated, so the fields have one
+ *  *        owner in types/conversation.rs. A conversation list redraws from this
+ *  *        instead of re-fetching.
+ *  * WHERE: Emitted by adapters/events.rs for conversation/feed.rs; consumed by
+ *  *        src/lib/use-conversations.ts.
+ *  
+ */
+export type ConversationUpdated = {
+	conversation: Conversation,
+};
 
 export type CopyTextInput = {
 	text: string,
@@ -511,9 +681,46 @@ export type LatencySummary = {
 	sample_count: number,
 };
 
+export type ListConversationsInput = {
+	limit: number,
+};
+
 export type ListHistoryInput = {
 	limit: number,
 	offset: number,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: LiveTranscript, live_text, is_final,
+ *  *   latest_segment, transcript_updated
+ *  * WHAT:  The text a session has committed so far, pushed after every decode,
+ *  *        and once more — with `is_final` — when the session ends.
+ *  * WHY:   `text` is the WHOLE committed transcript, re-joined and re-enhanced
+ *  *        from scratch each time, never a delta to append. A delta stream would
+ *  *        make every subscriber re-implement the seam de-duplication and the
+ *  *        enhancement rules, and a dropped event would corrupt the text for the
+ *  *        rest of the session; a snapshot is self-healing.
+ *  *
+ *  *        Every session ends with exactly ONE final event. On delivery its text
+ *  *        is exactly what was pasted; on cancel, failure or silence it is EMPTY,
+ *  *        because nothing will be delivered and Escape means gone — a UI still
+ *  *        holding the words after Escape would contradict that.
+ *  * WHERE: Built by session/live_transcript.rs; carried by the EventSink port as
+ *  *        ipc::events::TranscriptUpdated; read by src/lib/use-live-transcript.ts.
+ *  
+ */
+export type LiveTranscript = {
+	session_id: SessionId,
+	/**  Everything committed so far, after joining and enhancement. */
+	text: string,
+	/**
+	 *  The raw text the decode that triggered this event contributed. None on
+	 *  the final event, which is not a decode.
+	 */
+	latest_segment: string | null,
+	language: LanguageCode | null,
+	is_final: boolean,
 };
 
 /**
@@ -532,6 +739,41 @@ export type MatchKind =
 "WORD_CASE_SENSITIVE" | 
 /**  Anywhere in the text. Powerful and easy to get wrong. */
 "SUBSTRING";
+
+/**
+ *  Stable identity of a message. A live message keeps its id when it becomes
+ *  final, so a view replaces the bubble rather than adding a second one.
+ */
+export type MessageId = string;
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: MessageKind, TranscriptLive, TranscriptFinal,
+ *  *   TranscriptCancelled
+ *  * WHAT:  What a message is.
+ *  * WHY:   TranscriptLive is never stored — it lives in memory while a session
+ *  *        is decoding. TranscriptCancelled is a marker with NO words: the
+ *  *        session ended without delivering (Escape, a failure, or silence), and
+ *  *        Escape means gone. User and Ai are declared for the replies to come.
+ *  * WHERE: The `kind` column on conversation_messages.
+ *  
+ */
+export type MessageKind = "TRANSCRIPT_LIVE" | "TRANSCRIPT_FINAL" | "TRANSCRIPT_CANCELLED" | "USER" | "AI";
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: MessageUpserted
+ *  * WHAT:  A message was added to a conversation or replaced in place.
+ *  * WHY:   Upsert, not append: a live message is re-sent with the same id after
+ *  *        every decode and once more when it becomes final or cancelled, so a
+ *  *        view replaces by id and never holds two bubbles for one recording.
+ *  * WHERE: Emitted by adapters/events.rs for conversation/feed.rs; consumed by
+ *  *        src/lib/use-conversations.ts.
+ *  
+ */
+export type MessageUpserted = {
+	message: ConversationMessage,
+};
 
 /**
  * 
@@ -575,8 +817,17 @@ export type ModelDescriptor = {
 	 *  architecture. See adapters/http_models/catalog.rs DEFAULT_MODEL_ID.
 	 */
 	is_default: boolean,
-	/**  Light enough to stay responsive where `is_slow_hardware` is true. */
-	suits_slow_hardware: boolean,
+	/**
+	 *  Decode work relative to the lightest model (1.0). Divides the measured
+	 *  realtime factor of the loaded model into every other model's expected
+	 *  speed. See `recommended_model_id`.
+	 */
+	relative_cost: number | null,
+	/**
+	 *  Higher is more accurate; the recommendation prefers it among the
+	 *  models expected to keep up.
+	 */
+	accuracy_rank: number,
 };
 
 export type ModelDownloadProgress = {
@@ -594,7 +845,7 @@ export type ModelReport = {
 	state: ModelState,
 	/**  Absolute path, present only once the file is hash-verified. */
 	path: string | null,
-	/**  The model to suggest on THIS machine. See ModelDescriptor::is_recommended. */
+	/**  The model to suggest on THIS machine. See types::recommended_model_id. */
 	recommended: boolean,
 	/**  The model the engine is running right now. See AppState::active_model. */
 	active: boolean,
@@ -1037,6 +1288,24 @@ export type StatsSummary = {
 export type TranscriptDelivered = {
 	word_count: number,
 	delivery: DeliveryKind,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: TranscriptUpdated, live_transcript_event
+ *  * WHAT:  The live text of a session: a snapshot after every decode, then one
+ *  *        final event when the session ends.
+ *  * WHY:   Wraps the domain type rather than repeating its fields, the same way
+ *  *        SessionStateChanged wraps SessionState — the port cannot import this
+ *  *        file (it sits below ipc/), so the fields have one owner in types/ and
+ *  *        this is only the channel name. The final-event contract is documented
+ *  *        on types::LiveTranscript.
+ *  * WHERE: Emitted by adapters/events.rs for session/live_transcript.rs;
+ *  *        consumed by src/lib/use-live-transcript.ts.
+ *  
+ */
+export type TranscriptUpdated = {
+	transcript: LiveTranscript,
 };
 
 /**

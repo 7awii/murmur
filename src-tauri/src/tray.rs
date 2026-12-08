@@ -22,7 +22,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
 
-use crate::bootstrap::{DASHBOARD_WINDOW, PILL_WINDOW};
+use crate::bootstrap::DASHBOARD_WINDOW;
 use crate::error::{AppError, AppResult};
 
 const MENU_VERSION: &str = "version";
@@ -216,123 +216,56 @@ static PILL_SHOWN: AtomicBool = AtomicBool::new(false);
 struct PillPlacement {
     origin: (i32, i32),
     size: (u32, u32),
+    /// Bottom edge of the display's work area (above the Dock), physical px.
+    work_bottom: i32,
     scale: f64,
 }
 
 static PILL_PLACEMENT: std::sync::Mutex<Option<PillPlacement>> = std::sync::Mutex::new(None);
 
+/**
+ * SOURCE OF TRUTH KEYWORDS: set_pill_visible, pill_on_overlay_owner
+ * WHAT:  Shows or hides the pill through the overlay owner.
+ * WHY:   The pill is an entry in registry/overlays.rs; showing, hiding, the
+ *        main-thread rule, full-screen Spaces and the stale-exit guard all
+ *        belong to overlay.rs. What stays here is what only the pill knows:
+ *        it is placed by session state (fit_pill_to_state) before it is
+ *        shown, and it leaves rising when the words were kept and sinking
+ *        when the recording was thrown away — the only evidence, in the
+ *        second before the text lands, of which happened.
+ * WHERE: TauriEventSink::set_pill_visible, from SessionActor::emit_state.
+ */
 pub fn set_pill_visible(app: &AppHandle, visible: bool) {
-    let Some(window) = app.get_webview_window(PILL_WINDOW) else {
-        return;
-    };
+    use crate::types::{OverlayKey, SessionState};
 
     if visible {
-        // The frame was already set by fit_pill_to_state, which runs first on
-        // every state change and is the ONLY thing that positions the pill.
-        // This function shows and hides; it does not decide where.
-        let _ = window.set_ignore_cursor_events(true);
-        let _ = window.show();
+        crate::overlay::show_overlay(app, OverlayKey::Pill);
     } else if PILL_SHOWN.swap(false, Ordering::SeqCst) {
         // Flag cleared BEFORE the animation, not after it — see PILL_SHOWN.
         let leaving = LAST_LIVE_STATE.lock().ok().and_then(|mut s| s.take());
-        animate_pill_out(&window, leaving);
-    }
-}
-
-/**
- * SOURCE OF TRUTH KEYWORDS: animate_pill_out, native_motion, exit_direction
- * WHAT:  Fades the pill out while moving it a few points — up when the words
- *        were kept, down when the recording was thrown away.
- * WHY:   NSWindow motion rather than a CSS transition, and that is a
- *        constraint rather than a preference. The pill's glass is an
- *        NSVisualEffectView sized to the window, so anything the web layer
- *        animates slides out from under it and reveals a hard-edged halo of
- *        blur around a shrinking pill. Only the window can move the glass and
- *        its contents together.
- *
- *        The direction is worth having because the screen says NOTHING for the
- *        second or two afterwards while the text is still being decoded. In
- *        that gap the exit is the only evidence of what happened, and the two
- *        outcomes are not symmetric: believing a cancel committed costs a
- *        shrug, believing a commit cancelled means recording it again and
- *        getting the text twice. It costs no time — the pill is leaving anyway
- *        — which is the only reason it is justified at all. There is no
- *        checkmark, no linger and no word count; the operator asked for none of
- *        those and they would each add time to a gesture whose whole point is
- *        that it is over.
- * WHERE: The only path that hides the pill.
- */
-fn animate_pill_out(window: &tauri::WebviewWindow, leaving: Option<crate::types::SessionState>) {
-    use crate::types::SessionState;
-
-    // Cancelled recordings sink; everything else rises. Failure is included in
-    // "rises" deliberately — it is not a discarded recording, and dropping it
-    // would read as though the words had been thrown away.
-    let rising = !matches!(leaving, Some(SessionState::CancelPending { .. }));
-
-    #[cfg(target_os = "macos")]
-    {
-        use objc2::rc::Retained;
-        use objc2_app_kit::{NSAnimatablePropertyContainer, NSAnimationContext, NSWindow};
-
-        let Ok(handle) = window.ns_window() else {
-            let _ = window.hide();
-            return;
+        // Cancelled recordings sink; everything else rises. Failure rises
+        // too: it is not a discarded recording.
+        let rising = !matches!(leaving, Some(SessionState::CancelPending { .. }));
+        let exit = crate::overlay::ExitMotion {
+            travel: PILL.exit_travel * if rising { 1.0 } else { -1.0 },
+            duration_ms: PILL.exit_ms,
         };
-
-        // SAFETY: Tauri hands back the NSWindow for this webview, and this runs
-        // on the main thread — every caller reaches here from a Tauri event.
-        let ns_window: Retained<NSWindow> = unsafe {
-            let ptr = handle as *mut NSWindow;
-            match Retained::retain(ptr) {
-                Some(window) => window,
-                None => {
-                    let _ = window.hide();
-                    return;
-                }
-            }
-        };
-
-        let travel = PILL.exit_travel * if rising { 1.0 } else { -1.0 };
-        let duration = PILL.exit_ms / 1000.0;
-
-        unsafe {
-            let mut frame = ns_window.frame();
-            // AppKit's y grows upward, so "rises" is a positive delta.
-            frame.origin.y += travel;
-
-            let target = ns_window.clone();
-            NSAnimationContext::runAnimationGroup_completionHandler(
-                &block2::RcBlock::new(move |context: std::ptr::NonNull<NSAnimationContext>| {
-                    context.as_ref().setDuration(duration);
-                    let animator = target.animator();
-                    animator.setAlphaValue(0.0);
-                    animator.setFrame_display(frame, true);
-                }),
-                Some(&block2::RcBlock::new({
-                    let window = window.clone();
-                    let ns_window = ns_window.clone();
-                    move || {
-                        // Hide only once it has finished leaving, then restore
-                        // the alpha so the NEXT appearance is not invisible —
-                        // the window is reused, never recreated.
-                        let _ = window.hide();
-                        ns_window.setAlphaValue(1.0);
-                    }
-                })),
-            );
-        }
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = rising;
-        let _ = window.hide();
+        crate::overlay::hide_overlay(app, OverlayKey::Pill, Some(exit));
     }
 }
 
 /// docs/04 §7: 96pt above the bottom edge of the screen containing the cursor.
 const PILL_BOTTOM_INSET_PT: f64 = 96.0;
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: PILL_ABOVE_DOCK_PT, work_area, pill_clears_the_dock
+ * The least space kept between the pill and the top of the Dock. A large
+ * Dock (139pt on the user's Mac, tile size 127) reaches above the 96pt inset,
+ * which put the pill inside the Dock's area. The work area — the screen minus
+ * the Dock and menu bar — is the bound; in a full-screen Space the Dock is
+ * gone and the designed inset applies.
+ */
+const PILL_ABOVE_DOCK_PT: f64 = 16.0;
 
 /**
  * SOURCE OF TRUTH KEYWORDS: PillMetrics, PILL, pill_tokens, single_source
@@ -366,7 +299,7 @@ const PILL_BOTTOM_INSET_PT: f64 = 96.0;
  *        Compiled in with `include_str!`, so the file is read at BUILD time and
  *        a renamed token is a startup panic naming the token rather than a
  *        silently wrong window.
- * WHERE: PillMetrics, and the window vibrancy radius in bootstrap.
+ * WHERE: PillMetrics. The glass radius is the overlay entry's radius_token.
  */
 pub fn design_token(name: &str) -> f64 {
     const TOKENS: &str = include_str!("../../src/styles/tokens.css");
@@ -407,7 +340,6 @@ struct PillMetrics {
      */
     width_failed: f64,
     height_failed: f64,
-    radius: f64,
 }
 
 impl PillMetrics {
@@ -421,15 +353,8 @@ impl PillMetrics {
             height: read("--pill-height"),
             width_failed: read("--pill-width-failed"),
             height_failed: read("--pill-height-failed"),
-            radius: read("--radius-pill"),
         }
     }
-}
-
-/// The corner radius the vibrancy layer is given, so the glass is the pill's
-/// shape rather than the window's rectangle.
-pub fn pill_radius() -> f64 {
-    PILL.radius
 }
 
 /**
@@ -469,9 +394,9 @@ pub fn adopt_pill_tokens(app: &AppHandle) {
 pub fn fit_pill_to_state(app: &AppHandle, state: &crate::types::SessionState) {
     use crate::types::SessionState;
 
-    let Some(window) = app.get_webview_window(PILL_WINDOW) else {
+    if crate::overlay::overlay_window(app, crate::types::OverlayKey::Pill).is_none() {
         return;
-    };
+    }
 
     if matches!(state, SessionState::Idle) {
         return;
@@ -511,6 +436,8 @@ pub fn fit_pill_to_state(app: &AppHandle, state: &crate::types::SessionState) {
             .map(|monitor| PillPlacement {
                 origin: (monitor.position().x, monitor.position().y),
                 size: (monitor.size().width, monitor.size().height),
+                work_bottom: monitor.work_area().position.y
+                    + monitor.work_area().size.height as i32,
                 scale: monitor.scale_factor(),
             });
 
@@ -532,7 +459,7 @@ pub fn fit_pill_to_state(app: &AppHandle, state: &crate::types::SessionState) {
         _ => (PILL.width, PILL.height),
     };
 
-    apply_pill_frame(&window, placement, points);
+    apply_pill_frame(app, placement, points);
 }
 
 /**
@@ -553,53 +480,42 @@ pub fn fit_pill_to_state(app: &AppHandle, state: &crate::types::SessionState) {
 fn pill_frame_on(
     monitor_position: (i32, i32),
     monitor_size: (u32, u32),
+    work_bottom: i32,
     scale: f64,
     pill_points: (f64, f64),
 ) -> ((i32, i32), (u32, u32)) {
     let width = (pill_points.0 * scale).round() as i32;
     let height = (pill_points.1 * scale).round() as i32;
     let inset = (PILL_BOTTOM_INSET_PT * scale).round() as i32;
+    let dock_gap = (PILL_ABOVE_DOCK_PT * scale).round() as i32;
 
     let x = monitor_position.0 + (monitor_size.0 as i32 - width) / 2;
-    let y = monitor_position.1 + monitor_size.1 as i32 - height - inset;
+    // The designed inset from the screen's bottom, unless the Dock reaches
+    // higher than that — then just above the Dock. A smaller y is higher up.
+    let designed = monitor_position.1 + monitor_size.1 as i32 - height - inset;
+    let above_dock = work_bottom - height - dock_gap;
+    let y = designed.min(above_dock);
 
     ((x, y), (width as u32, height as u32))
 }
 
 /**
- * SOURCE OF TRUTH KEYWORDS: apply_pill_frame, move_size_move
- * WHAT:  Puts the pill at an absolute frame on a specific display.
- * WHY:   Move, size, then move again, and each step is load-bearing. A
- *        PhysicalSize means device pixels on whatever display the window
- *        currently occupies, so sizing before the move applies the target
- *        display's pixel count to the old display's pixels. And resizing pins
- *        the top-left and grows down and right, so the size change shifts the
- *        centre by half the delta — re-asserting the position is cheaper and
- *        far more obvious than compensating for it.
- * WHERE: The single writer of the pill's frame.
+ * SOURCE OF TRUTH KEYWORDS: apply_pill_frame
+ * WHAT:  Puts the pill at the frame its state calls for on a display.
+ * WHY:   The arithmetic is the pill's (pill_frame_on); writing the frame is
+ *        the overlay owner's (set_overlay_frame, move-size-move).
+ * WHERE: fit_pill_to_state, the single place the pill's frame is decided.
  */
-fn apply_pill_frame(window: &tauri::WebviewWindow, placement: PillPlacement, points: (f64, f64)) {
-    let ((x, y), (w, h)) = pill_frame_on(
+fn apply_pill_frame(app: &AppHandle, placement: PillPlacement, points: (f64, f64)) {
+    let (position, size) = pill_frame_on(
         placement.origin,
         placement.size,
+        placement.work_bottom,
         placement.scale,
         points,
     );
-    let position = tauri::PhysicalPosition::new(x, y);
-    let size = tauri::PhysicalSize::new(w, h);
-
-    if let Err(err) = window.set_position(position) {
-        tracing::warn!(error = %err, "could not move the pill to its display");
-        return;
-    }
-    if let Err(err) = window.set_size(size) {
-        tracing::warn!(error = %err, "could not size the pill for its display");
-    }
-    if let Err(err) = window.set_position(position) {
-        tracing::warn!(error = %err, "could not position the pill");
-    }
+    crate::overlay::set_overlay_frame(app, crate::types::OverlayKey::Pill, position, size);
 }
-
 
 fn menu_error(err: tauri::Error) -> AppError {
     AppError::internal(err).with_detail("building the menu bar item")
@@ -646,7 +562,8 @@ mod tests {
             ("external 1x, to the right", (3456, 0), (2560, 1440), 1.0),
             ("external 1.5x, above", (0, -1600), (2560, 1600), 1.5),
         ] {
-            let ((x, y), (w, h)) = pill_frame_on(origin, size, scale, pill);
+            let bottom = origin.1 + size.1 as i32;
+            let ((x, y), (w, h)) = pill_frame_on(origin, size, bottom, scale, pill);
 
             let left_gap = x - origin.0;
             let right_gap = (origin.0 + size.0 as i32) - (x + w as i32);
@@ -682,7 +599,8 @@ mod tests {
         let pill = (200.0, 44.0);
         let external = ((3456, 0), (2560u32, 1440u32), 1.0);
 
-        let ((x, _), (w, _)) = pill_frame_on(external.0, external.1, external.2, pill);
+        let bottom = external.0 .1 + external.1 .1 as i32;
+        let ((x, _), (w, _)) = pill_frame_on(external.0, external.1, bottom, external.2, pill);
 
         // What the old code effectively did: centre using the 2x display's
         // pixel width. Kept here as the counter-example so the difference is
@@ -755,7 +673,6 @@ mod tests {
             ("--pill-height", pill.height),
             ("--pill-width-failed", pill.width_failed),
             ("--pill-height-failed", pill.height_failed),
-            ("--radius-pill", pill.radius),
         ] {
             assert!(value > 0.0, "{name} resolved to {value}, which cannot be a size");
         }
@@ -764,9 +681,46 @@ mod tests {
             pill.width_failed >= pill.width,
             "the failure box carries a sentence, so it cannot be narrower than the indicator"
         );
+        // The glass radius is the pill entry's token in registry/overlays.rs.
+        let radius = design_token(
+            crate::registry::overlays::overlay_def(crate::types::OverlayKey::Pill)
+                .expect("the pill is a registry overlay")
+                .radius_token,
+        );
         assert!(
-            pill.radius * 2.0 <= pill.height + f64::EPSILON,
+            radius * 2.0 <= pill.height + f64::EPSILON,
             "a radius over half the height cannot round a rectangle, and the vibrancy layer would square off"
         );
     }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: pill_clears_the_dock
+     * WHAT:  The pill sits above the Dock, however tall the Dock is.
+     * WHY:   Measured on the user's Mac: a 1792x1120pt display at 2x with a
+     *        139pt Dock. A fixed 96pt from the screen's bottom put the pill
+     *        43pt inside the Dock's area. The work area is the screen minus
+     *        the Dock, so the pill's bottom must never go below it.
+     */
+    #[test]
+    fn the_pill_never_sits_in_the_dock() {
+        let scale = 2.0;
+        let size = (3584_u32, 2240_u32);
+        let work_bottom = 2240 - (139.0 * scale) as i32;
+        let ((_, y), (_, h)) = pill_frame_on((0, 0), size, work_bottom, scale, (176.0, 36.0));
+        assert!(
+            y + h as i32 <= work_bottom,
+            "pill bottom {} is below the work area's bottom {work_bottom}",
+            y + h as i32
+        );
+
+        // With a small Dock the designed 96pt inset still decides.
+        let small_dock = 2240 - (60.0 * scale) as i32;
+        let ((_, y_small), _) = pill_frame_on((0, 0), size, small_dock, scale, (176.0, 36.0));
+        assert_eq!(
+            y_small,
+            2240 - 72 - 192,
+            "a small Dock must not move the pill"
+        );
+    }
+
 }

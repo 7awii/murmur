@@ -207,6 +207,7 @@ impl Chunker {
         let start_ms = samples_to_ms(self.chunk_start_samples);
         let end_ms = samples_to_ms(self.chunk_start_samples + self.buffer.len());
         let samples = self.buffer.clone();
+        let speech_ms = self.detector.speech_ms();
 
         self.discard_to_overlap(kind);
 
@@ -215,6 +216,7 @@ impl Chunker {
             start_ms,
             end_ms,
             kind,
+            speech_ms,
         })
     }
 

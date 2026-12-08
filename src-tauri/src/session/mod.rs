@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: session, SessionMachine, SessionEvent, Effect,
- *   recovery
+ *   recovery, live_transcript
  * WHAT:  Barrel for the recording state machine and its owner.
  * WHY:   All recording state lives under here. There is no boolean anywhere
  *        else in the app that means "are we recording", and no second copy of
@@ -10,11 +10,13 @@
 
 pub mod actor;
 pub mod delivery;
+pub mod live_transcript;
 pub mod machine;
 
 #[cfg(test)]
 mod e2e_tests;
 pub mod settings_view;
+pub mod target;
 
 pub use actor::SessionActor;
 pub use settings_view::SessionSettings;

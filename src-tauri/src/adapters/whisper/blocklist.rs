@@ -168,11 +168,28 @@ const HINDI: &[BlockedPhrase] = &[
     when_silent("शुक्रिया"),
 ];
 
+/// The subtitle-credit and sign-off strings Arabic-language video taught the
+/// model. Spelled as whisper emits them (hamza-less alef, no tanween — tanween
+/// is a combining mark, so normalise_for_match drops it anyway).
+/// "وشكرا لكم على المشاهدة" is how it closes English speech forced to "ar".
 const ARABIC: &[BlockedPhrase] = &[
     always("ترجمة نانسي قنقر"),
+    always("نانسي قنقر"),
     always("شكرا للمشاهدة"),
+    always("شكرا على المشاهدة"),
+    always("شكرا لكم على المشاهدة"),
+    always("وشكرا لكم على المشاهدة"),
+    always("شكرا لكم على حسن المشاهدة"),
+    always("شكرا لكم على المتابعة"),
+    always("اشتركوا في القناة"),
+    always("اشترك في القناة"),
+    always("لا تنسوا الاشتراك في القناة"),
+    always("لا تنسى الاشتراك في القناة"),
+    always("موسيقى"),
+    when_silent("ترجمة"),
     when_silent("شكرا"),
     when_silent("شكرا لكم"),
+    when_silent("شكرا جزيلا"),
 ];
 
 /**

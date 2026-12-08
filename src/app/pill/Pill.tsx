@@ -1,6 +1,6 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: Pill, PillBody, SessionState, sessionStateChanged,
- *   VisibleState, PillTone, pill-width, pill-width-failed, window-is-the-pill
+ *   VisibleState, StateTone, pill-width, pill-width-failed, window-is-the-pill
  * WHAT:  The overlay. Renders the current SessionState and nothing else — dot,
  *        waveform or countdown ring, the elapsed timer, or a failure sentence.
  * WHY:   THE WINDOW IS THE PILL. The NSPanel is sized to the pill's tokens and
@@ -43,9 +43,14 @@ import { unwrapCommand } from "@/lib/ipc";
 import { formatClock } from "@/lib/format";
 import { readDurationMs } from "@/lib/motion";
 import { cn } from "@/lib/utils";
-import { CountdownLine, GlassPanel } from "@/components/global";
-import { StateDot, type PillTone } from "./_components/StateDot";
-import { PillWaveform } from "./_components/PillWaveform";
+import {
+  CountdownLine,
+  GlassPanel,
+  LiveWaveform,
+  StateDot,
+  toneForState,
+  type StateTone,
+} from "@/components/global";
 import { useElapsed } from "./use-elapsed";
 
 /** Every state that puts something on screen. IDLE is the window's business. */
@@ -69,17 +74,13 @@ type VisibleState = Exclude<SessionState, { kind: "IDLE" }>;
  *        transparent at rest, so the colour morphs on a state change instead
  *        of a tinted layer popping into existence (docs/04 §6).
  */
-const TONE_TINT: Readonly<Record<PillTone, string>> = {
+const TONE_TINT: Readonly<Record<StateTone, string>> = {
   ink: "bg-transparent",
   danger: "bg-danger-soft",
 };
 
-function toneFor(state: VisibleState): PillTone {
-  // "Not yet" is not a fault: a red pill on a first-ever keypress says the app
-  // is broken when it is seven seconds old (docs/04 §2).
-  if (state.kind !== "FAILED") return "ink";
-  return isTransientFailure(state.code) ? "ink" : "danger";
-}
+// The tone rule is shared with the bubble: see toneForState.
+const toneFor = (state: VisibleState): StateTone => toneForState(state);
 
 export function Pill() {
   /** The last state worth drawing. Never cleared — see rule 2 above. */
@@ -194,7 +195,7 @@ function PillBody({
   switch (state.kind) {
     case "ARMING":
     case "RECORDING":
-      return <PillWaveform className="min-w-0 flex-1 justify-center text-text-primary" />;
+      return <LiveWaveform className="min-w-0 flex-1 justify-center text-text-primary" />;
     case "CANCEL_PENDING":
       // Unreachable while showLine covers it; kept so the switch is total.
       return <span className="flex-1" />;

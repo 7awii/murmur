@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: SessionSettings, load, read_bool, read_number,
- *   read_choice, effective_setting
+ *   read_choice, effective_setting, rank_by_history
  * WHAT:  A typed snapshot of every setting one recording session needs.
  * WHY:   Read ONCE at session start rather than queried per chunk. Two reasons,
  *        and the second is the important one:
@@ -20,7 +20,7 @@
 use crate::db::Database;
 use crate::registry::{self, keys};
 use crate::services;
-use crate::types::{CaptureMode, LanguageCode, SettingValue};
+use crate::types::{CaptureMode, LanguageCode, LanguageCount, SettingValue};
 
 /// Guard against a stored value that would make the app unusable.
 const MIN_COUNTDOWN_MS: u64 = 1_000;
@@ -32,7 +32,8 @@ pub struct SessionSettings {
     /// None means auto-detect. An explicit choice always beats detection.
     pub language: Option<LanguageCode>,
     /// With `language` on auto, detection picks only among these. Empty means
-    /// any language.
+    /// any language. Ordered most-used first: the order is the tie-breaker
+    /// for a close detection (see adapters/whisper/language.rs).
     pub my_languages: Vec<LanguageCode>,
     pub input_device: Option<String>,
     pub capture_mode: CaptureMode,
@@ -60,6 +61,7 @@ impl SessionSettings {
     /// AppState exists — the actor it configures is what AppState points at.
     pub fn load(db: &Database) -> Self {
         Self::from_stored(&services::settings::get_all_settings(db).unwrap_or_default())
+            .with_history_order(db)
     }
 
     /**
@@ -90,7 +92,24 @@ impl SessionSettings {
             }
         }
 
-        Self::from_stored(&stored)
+        Self::from_stored(&stored).with_history_order(db)
+    }
+
+    /**
+     * WHAT:  Re-orders `my_languages` by how often each was the language of a
+     *        delivered recording.
+     * WHY:   A close language detection needs a tie-breaker, and the user's own
+     *        history is the only honest prior: someone with 53 English
+     *        recordings and 6 Arabic ones is more likely speaking English when
+     *        the model cannot tell. A failed read keeps the user's own order
+     *        rather than failing the recording.
+     */
+    fn with_history_order(mut self, db: &Database) -> Self {
+        match services::stats::language_breakdown(db) {
+            Ok(counts) => rank_by_history(&mut self.my_languages, &counts),
+            Err(err) => tracing::warn!(error = %err, "could not read language history"),
+        }
+        self
     }
 
     fn from_stored(stored: &Stored) -> Self {
@@ -145,6 +164,17 @@ impl SessionSettings {
 }
 
 type Stored = std::collections::HashMap<String, SettingValue>;
+
+/// Most-used first; a stable sort, so unused languages keep the user's order.
+fn rank_by_history(languages: &mut [LanguageCode], counts: &[LanguageCount]) {
+    let uses = |language: &LanguageCode| {
+        counts
+            .iter()
+            .find(|count| count.language == language.as_str())
+            .map_or(0, |count| count.session_count)
+    };
+    languages.sort_by_key(|language| std::cmp::Reverse(uses(language)));
+}
 
 /// Real speech decodes slower than the probe predicts: the probe is a tone that
 /// emits few tokens, and the first decode after launch is colder still. On an
@@ -237,6 +267,28 @@ mod tests {
 
     fn empty() -> Stored {
         Stored::new()
+    }
+
+    #[test]
+    fn my_languages_are_ranked_most_used_first() {
+        let mut languages = vec![
+            LanguageCode("ar".into()),
+            LanguageCode("fr".into()),
+            LanguageCode("en".into()),
+        ];
+        let counts = [
+            LanguageCount { language: "en".into(), session_count: 53 },
+            LanguageCount { language: "ar".into(), session_count: 6 },
+        ];
+        rank_by_history(&mut languages, &counts);
+        assert_eq!(
+            languages,
+            vec![
+                LanguageCode("en".into()),
+                LanguageCode("ar".into()),
+                LanguageCode("fr".into()),
+            ]
+        );
     }
 
     #[test]

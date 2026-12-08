@@ -328,6 +328,7 @@ mod tests {
             CapabilityKey::Settings,
             CapabilityKey::Onboarding,
             CapabilityKey::Updates,
+            CapabilityKey::Conversations,
         ] {
             assert!(
                 registry::capability(key).is_some(),

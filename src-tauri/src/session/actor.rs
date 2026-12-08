@@ -87,6 +87,21 @@ pub struct SessionActor {
     /// can fire on the EDGE out of capture rather than on arrival at Idle.
     was_capturing: bool,
 
+    /// The app this recording's words go back to, chosen at its start.
+    target: Option<crate::ports::FrontmostApp>,
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: pill_visible_edge, pill_show_once
+     * WHAT:  Whether the pill was last told to be visible.
+     * WHY:   Every tick of a recording (10/s) re-emits the state. Telling the
+     *        pill "visible" on each one re-ran the overlay owner's show on the
+     *        main thread — behaviour, level, orderFront — ten times a second
+     *        and flooded the log. The pill is told about EDGES only; a show
+     *        still re-asserts everything, because it is a genuine appearance.
+     * WHERE: Read and written by emit_state.
+     */
+    pill_visible: bool,
+
     /**
      * SOURCE OF TRUTH KEYWORDS: finalize_started, TotalFinalize
      * WHAT:  When the user pressed stop, held until the text is on screen.
@@ -99,8 +114,8 @@ pub struct SessionActor {
     finalize_started: Option<Instant>,
 
     /**
-     * The language detected on the first chunk, pinned for the rest of the
-     * session. This is the single largest latency lever in the app: with
+     * The language the ASR worker locked this recording to, pinned for the
+     * rest of the session. This is the single largest latency lever in the app: with
      * `Auto`, whisper.cpp runs its detection encoder pass BEFORE assigning the
      * reduced audio_ctx, so it reuses the previous call's full 1500 context and
      * the tail decode goes from ~54ms to ~333ms — missing the budget on its own.
@@ -194,6 +209,8 @@ impl SessionActor {
             started_at: None,
             cancel_deadline: None,
             was_capturing: false,
+            target: None,
+            pill_visible: false,
             finalize_started: None,
             detected_language: None,
             settings,
@@ -349,6 +366,7 @@ impl SessionActor {
                         message.clone(),
                         self.started_at.take(),
                     );
+                    self.ctx.live_text().publish_discarded(&session_id);
                 }
             }
             Effect::EmitState => self.emit_state(),
@@ -368,12 +386,20 @@ impl SessionActor {
         ));
         self.detected_language = None;
 
-        let app_bundle_id = self
-            .ctx
-            .ports
-            .injector
-            .frontmost_app()
-            .map(|app| app.bundle_id);
+        // Where the words go back to, decided now — see session/target.rs.
+        let injector = &self.ctx.ports.injector;
+        self.target = crate::session::target::choose_delivery_target(
+            injector.frontmost_app(),
+            injector.last_external_app(),
+        );
+        tracing::info!(
+            target = self
+                .target
+                .as_ref()
+                .map_or("none", |app| app.bundle_id.as_str()),
+            "paste target chosen at the start"
+        );
+        let app_bundle_id = self.target.as_ref().map(|app| app.bundle_id.clone());
 
         // Settings are re-read per session so a rebind or a per-app profile
         // takes effect on the NEXT recording rather than requiring a restart —
@@ -497,6 +523,9 @@ impl SessionActor {
         if let Err(err) = services::sessions::delete_session(&self.ctx.db, &session_id) {
             tracing::error!(error = %err, "could not destroy a cancelled session");
         }
+        // Its decodes still in flight are dropped by handle_decode's routing,
+        // so this empty final event is the last thing the stream says about it.
+        self.ctx.live_text().publish_discarded(&session_id);
     }
 
     async fn handle_capture(&mut self, event: CaptureEvent) {
@@ -547,14 +576,16 @@ impl SessionActor {
             *count = count.saturating_sub(1);
         }
 
-        // Pin the language from the first chunk that identified one — see the
-        // field comment. Only for the recording still being captured: a pending
-        // delivery has already had its language moved across with it, and
-        // pinning from a finished recording would set the NEXT one's language
-        // from the last one's speech.
+        // Pin the language once the ASR worker has locked it — see the field
+        // comment. The worker owns that decision (a settled verdict over enough
+        // speech); taking the first segment's language here instead is what
+        // locked an English recording to a coin-flip "ar". Only for the
+        // recording still being captured: a pending delivery has already had
+        // its language moved across with it, and pinning from a finished
+        // recording would set the NEXT one's language from the last one's speech.
         if self.detected_language.is_none() && Some(&decode.session_id) == self.machine.session_id()
         {
-            if let Some(language) = decode.segments.iter().find_map(|s| s.language.clone()) {
+            if let Some(language) = decode.language_lock.clone() {
                 tracing::debug!(language = %language, "pinning language for this session");
                 self.detected_language = Some(language);
             }
@@ -571,12 +602,30 @@ impl SessionActor {
          */
         match self.pending.get_mut(&decode.session_id) {
             Some(pending) => {
-                let _timer = pending.latency.stage_timer(LatencyStage::Assemble);
-                pending.assembler.push_segments(&decode.segments);
+                {
+                    let _timer = pending.latency.stage_timer(LatencyStage::Assemble);
+                    pending.assembler.push_segments(&decode.segments);
+                }
+                self.ctx.live_text().publish_progress(
+                    &decode.session_id,
+                    &pending.assembler,
+                    &pending.settings,
+                    pending.detected_language.as_ref(),
+                    &decode.segments,
+                );
             }
             None if Some(&decode.session_id) == self.machine.session_id() => {
-                let _timer = self.latency.stage_timer(LatencyStage::Assemble);
-                self.assembler.push_segments(&decode.segments);
+                {
+                    let _timer = self.latency.stage_timer(LatencyStage::Assemble);
+                    self.assembler.push_segments(&decode.segments);
+                }
+                self.ctx.live_text().publish_progress(
+                    &decode.session_id,
+                    &self.assembler,
+                    &self.settings,
+                    self.detected_language.as_ref(),
+                    &decode.segments,
+                );
             }
             None => {
                 // Belongs to a recording that was cancelled, or one already
@@ -653,6 +702,7 @@ impl SessionActor {
             finalize_started: self.finalize_started.take(),
             heard_nothing_at_all,
             peak_amplitude,
+            target: self.target.take(),
         };
 
         // A fresh recorder for the next recording. Sharing one across
@@ -740,10 +790,11 @@ impl SessionActor {
         // stream can never disagree.
         self.ctx.publish_state(state.clone());
         self.ctx.ports.events.session_state_changed(&state);
-        self.ctx
-            .ports
-            .events
-            .set_pill_visible(!matches!(state, SessionState::Idle));
+        let pill_visible = !matches!(state, SessionState::Idle);
+        if pill_visible != self.pill_visible {
+            self.pill_visible = pill_visible;
+            self.ctx.ports.events.set_pill_visible(pill_visible);
+        }
 
         // Audible confirmation. Murmur has no window at the moment the hotkey
         // fires, so for that instant this is the ONLY feedback that it worked.

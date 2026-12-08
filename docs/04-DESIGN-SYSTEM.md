@@ -268,6 +268,19 @@ Framer needs numbers, and a component may not carry one. Every spring in the tab
 
 ---
 
+### 7a. The floating bubble
+
+```
+   ╭────╮
+   │ ▁▃▅ │   56 × 56 pt, fully round (--bubble-size, --radius-bubble)
+   ╰────╯
+```
+
+- **The window is the bubble**, exactly as the window is the pill: the panel is `--bubble-size` square and its vibrancy carries `--radius-bubble` (half the size), so the glass is a circle and there is no CSS shadow. Its shadow is the native window shadow.
+- **Idle:** the Murmur mark, `--text-secondary`. **Arming / recording:** the waveform, driven by audio level, with the state dot's tone. **Transcribing / failed:** the state dot alone, pulsing or `--danger-soft`.
+- **Gestures:** single click starts or stops dictation (the hotkey's path); double-click opens the chat window; dragging moves it and the position is remembered; right-click opens a native menu (Hide bubble, Open Settings). A drag starts only after the pointer moves `--bubble-drag-threshold` (4pt), so a click is never mistaken for one.
+- It never takes focus: it is a non-activating panel, so clicking it leaves the app being dictated into frontmost.
+
 ## 8. Dashboard layout
 
 ### The update notice
@@ -450,6 +463,17 @@ Colour is `--accent` (§10). Offset rather than inset, so the ring never sits on
 ```
 
 A uniform row height is a constraint, not a limitation: it is what lets a list of tens of thousands of rows resolve its scroll position by arithmetic instead of by measurement. A list that needs variable-height rows needs a different component and a reason.
+
+### Chat thread
+
+```
+--chat-bubble-max-width:  85%                     /* a bubble never spans the whole window */
+--chat-bubble-radius:     var(--radius-pill)
+--chat-stick-threshold:   24px                    /* within this of the bottom counts as "at the bottom" */
+--chat-composer-height:   var(--control-height)
+```
+
+The thread is the variable-height list the row note above asks a reason for: a bubble is as tall as what was said, so the thread is a plain scroller rather than `DataList`. It is short by construction — one conversation per dictation — so there is nothing to virtualise. It follows new words down only while the reader is already at the bottom; scrolling up to reread stops the follow, and returning to the bottom resumes it. A live bubble is `--surface-sunken` with a breathing dot (the pill's own `animate-breathe`), a final one is `--surface-sunken-strong` and selectable, a cancelled one is a quiet caption with no words — Escape means gone.
 
 ### Charts
 

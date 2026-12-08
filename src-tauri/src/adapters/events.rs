@@ -18,11 +18,14 @@ use tauri::AppHandle;
 use tauri_specta::Event;
 
 use crate::ipc::events::{
-    AudioLevelChanged, ModelDownloadProgress, ModelStateChanged, SessionStateChanged,
-    TranscriptDelivered,
+    AudioLevelChanged, ConversationUpdated, MessageUpserted, ModelDownloadProgress,
+    ModelStateChanged, SessionStateChanged, TranscriptDelivered, TranscriptUpdated,
 };
 use crate::ports::events::EventSink;
-use crate::types::{AudioLevel, DownloadProgress, ModelId, ModelState, SessionState};
+use crate::types::{
+    AudioLevel, Conversation, ConversationMessage, DownloadProgress, LiveTranscript, ModelId,
+    ModelState, SessionState,
+};
 
 pub struct TauriEventSink {
     app: AppHandle,
@@ -65,6 +68,36 @@ impl EventSink for TauriEventSink {
         .emit(&self.app)
         {
             tracing::warn!(error = %err, "could not emit a delivery");
+        }
+    }
+
+    fn transcript_updated(&self, transcript: &LiveTranscript) {
+        if let Err(err) = (TranscriptUpdated {
+            transcript: transcript.clone(),
+        })
+        .emit(&self.app)
+        {
+            tracing::warn!(error = %err, "could not emit a transcript update");
+        }
+    }
+
+    fn conversation_updated(&self, conversation: &Conversation) {
+        if let Err(err) = (ConversationUpdated {
+            conversation: conversation.clone(),
+        })
+        .emit(&self.app)
+        {
+            tracing::warn!(error = %err, "could not emit a conversation update");
+        }
+    }
+
+    fn message_upserted(&self, message: &ConversationMessage) {
+        if let Err(err) = (MessageUpserted {
+            message: message.clone(),
+        })
+        .emit(&self.app)
+        {
+            tracing::warn!(error = %err, "could not emit a conversation message");
         }
     }
 

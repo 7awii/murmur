@@ -141,7 +141,6 @@ fn apply_window_vibrancy(app: &AppHandle) {
     // cannot afford.
     let window_radius = crate::tray::design_token("--radius-window");
     for (label, material, radius) in [
-        (PILL_WINDOW, NSVisualEffectMaterial::HudWindow, Some(crate::tray::pill_radius())),
         // The rail is its own floating object, so it carries the window radius
         // rather than the pill's. Sidebar material to match the dashboard it
         // hangs beside.
@@ -164,7 +163,6 @@ fn apply_window_vibrancy(app: &AppHandle) {
 
 /// Window labels, matching tauri.conf.json. Typos here fail at runtime.
 pub const DASHBOARD_WINDOW: &str = "dashboard";
-pub const PILL_WINDOW: &str = "pill";
 pub const SIDEBAR_WINDOW: &str = "sidebar";
 pub const ONBOARDING_WINDOW: &str = "onboarding";
 
@@ -236,8 +234,11 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
     let actor = SessionActor::new(state.session_context(), worker, decode_rx, settings.clone());
     tauri::async_runtime::spawn(actor.run(event_rx));
 
+    link_history_to_conversations(&state);
     apply_window_vibrancy(app);
-    let_the_pill_float_over_everything(app);
+    // Every floating window the registry declares, created here (main
+    // thread) before the pill is sized. See overlay.rs.
+    crate::overlay::create_overlays(app, &db);
     crate::tray::adopt_pill_tokens(app);
     watch_permissions(app);
     attach_sidebar(app);
@@ -270,6 +271,7 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
     );
     show_first_window(app, &db, &ports, &paths, &state.active_model)?;
     show_dashboard_on_launch(app);
+    show_overlays_on_launch(app);
 
     Ok(())
 }
@@ -573,6 +575,27 @@ fn recover_orphans(db: &Database) {
  *        true.
  */
 const UPDATE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: link_history_to_conversations, history_backfill_launch
+ * WHAT:  Gives every History session that predates conversations its
+ *        conversation, so the chat window's feed starts at the first dictation.
+ * WHY:   Synchronous, before the overlays are created: the chat window reads
+ *        its first page as soon as its webview loads, and a backfill still
+ *        running then would show a feed missing its oldest dictations until the
+ *        next launch. It is one indexed lookup per History row, and writes only
+ *        on the first launch after the update (conversation/page.rs). A failure
+ *        is logged, never fatal: the old dictations are missing from the chat,
+ *        not from History.
+ * WHERE: setup, after AppState exists and before create_overlays.
+ */
+fn link_history_to_conversations(state: &AppState) {
+    match state.conversations.backfill_history(&state.db) {
+        Ok(0) => {}
+        Ok(linked) => tracing::info!(linked, "linked earlier History to the chat"),
+        Err(err) => tracing::warn!(error = %err, "could not link earlier History to the chat"),
+    }
+}
 
 /**
  * SOURCE OF TRUTH KEYWORDS: start_update_checks, lying_control
@@ -897,6 +920,7 @@ fn watch_settings_for_rebinds(app: &AppHandle) {
     // with the database if a LaunchAgent was removed by hand or a previous run
     // failed to apply a change.
     apply_launch_at_login(app);
+    apply_bubble_visibility(app);
 
     let handler_app = app.clone();
     SettingsChanged::listen(app, move |event| {
@@ -912,7 +936,39 @@ fn watch_settings_for_rebinds(app: &AppHandle) {
         if touched(keys::LAUNCH_AT_LOGIN) {
             apply_launch_at_login(&handler_app);
         }
+        if touched(keys::BUBBLE_ENABLED) {
+            apply_bubble_visibility(&handler_app);
+        }
     });
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: apply_bubble_visibility, bubble_enabled
+ * WHAT:  Shows the floating bubble when `bubble.enabled` is on, hides it when
+ *        it is off.
+ * WHY:   Called at launch and on every change, so the setting is the single
+ *        thing deciding whether the bubble exists: "Hide bubble" in its menu
+ *        turns the setting off rather than hiding the window behind its back.
+ * WHERE: watch_settings_for_rebinds.
+ */
+fn apply_bubble_visibility(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let stored = services::settings::get_setting(&state.db, keys::BUBBLE_ENABLED)
+        .ok()
+        .flatten();
+    let declared = registry::setting_def(keys::BUBBLE_ENABLED).map(|def| def.default.clone());
+    if bubble_enabled(stored, declared) {
+        crate::overlay::show_overlay(app, crate::types::OverlayKey::Bubble);
+    } else {
+        crate::overlay::hide_overlay(app, crate::types::OverlayKey::Bubble, None);
+    }
+}
+
+/// The stored toggle, else the registry default, else off.
+fn bubble_enabled(stored: Option<SettingValue>, declared: Option<SettingValue>) -> bool {
+    matches!(stored.or(declared), Some(SettingValue::Bool(true)))
 }
 
 /**
@@ -1034,13 +1090,11 @@ fn on_dictation_hotkey(app: &AppHandle, key_state: ShortcutState) {
             (RecordingMode::PushToTalk, ShortcutState::Released) if capturing => {
                 SessionEvent::StopRequested
             }
-            // Toggle: only the press means anything.
+            // Toggle: only the press means anything — the same path the
+            // bubble's click takes.
             (RecordingMode::Toggle, ShortcutState::Pressed) => {
-                if capturing {
-                    SessionEvent::StopRequested
-                } else {
-                    SessionEvent::StartRequested
-                }
+                toggle_dictation(&state).await;
+                return;
             }
             // Key repeat while held, or a release in toggle mode.
             _ => return,
@@ -1053,6 +1107,26 @@ fn on_dictation_hotkey(app: &AppHandle, key_state: ShortcutState) {
             tracing::warn!(error = %err, "hotkey event was not delivered");
         }
     });
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: toggle_dictation, start_or_stop
+ * WHAT:  Starts a recording if none is running, stops it if one is.
+ * WHY:   One path for every "press to toggle" source — the hotkey in toggle
+ *        mode and the bubble's click — so both are stamped at the press (which
+ *        feeds HotkeyDispatch and TotalFinalize) and both obey the same rule.
+ * WHERE: on_dictation_hotkey; ipc/commands/overlays.rs bubble_click.
+ */
+pub(crate) async fn toggle_dictation(state: &AppState) {
+    let event = if state.current_state().is_capturing() {
+        SessionEvent::StopRequested
+    } else {
+        SessionEvent::StartRequested
+    };
+    state.session.stamp_request();
+    if let Err(err) = state.session.send(event).await {
+        tracing::warn!(error = %err, "dictation toggle was not delivered");
+    }
 }
 
 /// The user's hotkey behaviour, falling back to the registry default.
@@ -1231,6 +1305,32 @@ fn setup_complete(recorded: bool, microphone_granted: bool, model_installed: boo
  *        happens at all.
  * WHERE: Read once at the end of setup.
  */
+/**
+ * SOURCE OF TRUTH KEYWORDS: show_overlays_on_launch, MURMUR_SHOW_OVERLAYS
+ * WHAT:  Shows the overlays named in MURMUR_SHOW_OVERLAYS (comma-separated
+ *        registry labels, e.g. "bubble,chat") at launch.
+ * WHY:   The bubble and chat windows exist before their UIs and triggers do
+ *        (tickets #13, #14); this is how the overlay owner is exercised in the
+ *        meantime, the same way MURMUR_SHOW_DASHBOARD reaches the dashboard.
+ *        Absent the variable, nothing happens at all.
+ * WHERE: The end of setup.
+ */
+fn show_overlays_on_launch(app: &AppHandle) {
+    let Ok(requested) = std::env::var("MURMUR_SHOW_OVERLAYS") else {
+        return;
+    };
+    for label in requested
+        .split(',')
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+    {
+        match crate::registry::overlays::overlay_for_label(label) {
+            Some(def) => crate::overlay::show_overlay(app, def.key),
+            None => tracing::warn!(label, "MURMUR_SHOW_OVERLAYS names no registry overlay"),
+        }
+    }
+}
+
 fn show_dashboard_on_launch(app: &AppHandle) {
     if std::env::var("MURMUR_SHOW_DASHBOARD").is_err() {
         return;
@@ -1304,78 +1404,6 @@ fn on_escape(app: &AppHandle) {
 }
 
 
-/**
- * SOURCE OF TRUTH KEYWORDS: let_the_pill_float_over_everything, spaces,
- *   canJoinAllSpaces, fullScreenAuxiliary, collection_behaviour
- * WHAT:  Makes the pill visible over full-screen apps and on every Space.
- * WHY:   `alwaysOnTop` sets a window LEVEL, which orders windows within a
- *        Space and says nothing about which Spaces a window belongs to. A
- *        full-screen app gets a Space of its own, and by default our pill is
- *        not in it — so dictating into a full-screen editor showed no pill at
- *        all, while swiping back to the desktop revealed it sitting there
- *        faithfully over nothing.
- *
- *        That is a serious failure for this product specifically: the pill is
- *        the ONLY feedback that recording started, the app has no other window
- *        on screen, and full screen is exactly where someone writing prose
- *        works. Silence there reads as the hotkey not firing.
- *
- *        Three behaviours, each load-bearing:
- *          canJoinAllSpaces     — belong to every Space, including a
- *                                 full-screen app's own.
- *          fullScreenAuxiliary  — allowed to sit ABOVE full-screen content
- *                                 rather than being pushed behind it.
- *          stationary           — do not slide with the Spaces swipe
- *                                 animation, which would smear a floating
- *                                 indicator across the transition.
- *
- *        The level is raised to the status-item level as well, which is where
- *        menu-bar overlays live — floating is enough within a Space and is not
- *        reliably above full-screen content.
- *
- *        Deliberately only the pill. The dashboard and onboarding are ordinary
- *        windows and should follow ordinary Space rules; a settings window that
- *        followed you into every full-screen app would be an intrusion.
- * WHERE: Called once by setup, after the windows exist.
- */
-fn let_the_pill_float_over_everything(app: &AppHandle) {
-    #[cfg(target_os = "macos")]
-    {
-        use objc2::rc::Retained;
-        use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
-
-        let Some(pill) = app.get_webview_window(PILL_WINDOW) else {
-            return;
-        };
-        let Ok(handle) = pill.ns_window() else {
-            return;
-        };
-
-        // SAFETY: the handle is Tauri's NSWindow for a window that exists, and
-        // this runs on the main thread during setup.
-        unsafe {
-            let Some(window) = Retained::retain(handle as *mut NSWindow) else {
-                return;
-            };
-
-            window.setCollectionBehavior(
-                NSWindowCollectionBehavior::CanJoinAllSpaces
-                    | NSWindowCollectionBehavior::FullScreenAuxiliary
-                    | NSWindowCollectionBehavior::Stationary
-                    | NSWindowCollectionBehavior::IgnoresCycle,
-            );
-
-            // NSStatusWindowLevel. Named by value because objc2-app-kit does
-            // not re-export the constant; 25 is the level menu-bar extras use.
-            window.setLevel(25);
-        }
-
-        tracing::info!("the pill will follow the user into full-screen apps");
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    let _ = app;
-}
 
 /**
  * SOURCE OF TRUTH KEYWORDS: watch_permissions, permissions_without_restart
@@ -1786,6 +1814,29 @@ mod tests {
             !should_remeasure_speed(true, true),
             "Intel is slow by architecture, not by the probe"
         );
+    }
+
+    /// The bubble follows its setting: off by default, on when turned on,
+    /// and a malformed stored value does not turn it on.
+    #[test]
+    fn the_bubble_follows_its_setting() {
+        let declared = registry::setting_def(keys::BUBBLE_ENABLED).map(|def| def.default.clone());
+        assert!(
+            !bubble_enabled(None, declared.clone()),
+            "the bubble is off until turned on"
+        );
+        assert!(bubble_enabled(
+            Some(SettingValue::Bool(true)),
+            declared.clone()
+        ));
+        assert!(!bubble_enabled(
+            Some(SettingValue::Bool(false)),
+            declared.clone()
+        ));
+        assert!(!bubble_enabled(
+            Some(SettingValue::Text("yes".into())),
+            declared
+        ));
     }
 
     const CATALOG: &[&str] = &["large", "small"];
@@ -2249,7 +2300,7 @@ mod tests {
     fn window_labels_match_the_configuration() {
         // A typo here fails at runtime, when a window silently does not appear.
         let config = include_str!("../tauri.conf.json");
-        for label in [DASHBOARD_WINDOW, PILL_WINDOW, ONBOARDING_WINDOW] {
+        for label in [DASHBOARD_WINDOW, ONBOARDING_WINDOW] {
             assert!(
                 config.contains(&format!("\"label\": \"{label}\"")),
                 "window `{label}` is not declared in tauri.conf.json"
