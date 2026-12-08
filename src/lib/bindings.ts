@@ -609,8 +609,17 @@ export type ModelDescriptor = {
 	 *  architecture. See adapters/http_models/catalog.rs DEFAULT_MODEL_ID.
 	 */
 	is_default: boolean,
-	/**  Light enough to stay responsive where `is_slow_hardware` is true. */
-	suits_slow_hardware: boolean,
+	/**
+	 *  Decode work relative to the lightest model (1.0). Divides the measured
+	 *  realtime factor of the loaded model into every other model's expected
+	 *  speed. See `recommended_model_id`.
+	 */
+	relative_cost: number | null,
+	/**
+	 *  Higher is more accurate; the recommendation prefers it among the
+	 *  models expected to keep up.
+	 */
+	accuracy_rank: number,
 };
 
 export type ModelDownloadProgress = {
@@ -628,7 +637,7 @@ export type ModelReport = {
 	state: ModelState,
 	/**  Absolute path, present only once the file is hash-verified. */
 	path: string | null,
-	/**  The model to suggest on THIS machine. See ModelDescriptor::is_recommended. */
+	/**  The model to suggest on THIS machine. See types::recommended_model_id. */
 	recommended: boolean,
 	/**  The model the engine is running right now. See AppState::active_model. */
 	active: boolean,

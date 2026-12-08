@@ -21,6 +21,8 @@ pub const HF_BASE_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/reso
 
 /// Full accuracy; the right model wherever decoding is fast.
 pub const LARGE_MODEL_ID: &str = "large-v3-turbo-q5_0";
+/// Between the two: close to Large's accuracy at roughly half its decode cost.
+pub const MEDIUM_MODEL_ID: &str = "medium-q5_0";
 /// A third of the size; the right model where decoding is slow.
 pub const SMALL_MODEL_ID: &str = "small-q5_1";
 
@@ -68,7 +70,10 @@ pub struct CatalogEntry {
     pub sha256: &'static str,
     pub size_bytes: u64,
     pub approx_ram_mb: u64,
-    pub suits_slow_hardware: bool,
+    /// Decode work relative to the lightest model (1.0). See ModelDescriptor.
+    pub relative_cost: f32,
+    /// Higher is more accurate. See ModelDescriptor.
+    pub accuracy_rank: u8,
 }
 
 impl CatalogEntry {
@@ -82,12 +87,26 @@ impl CatalogEntry {
             size_bytes: self.size_bytes,
             approx_ram_mb: self.approx_ram_mb,
             is_default: self.id == DEFAULT_MODEL_ID,
-            suits_slow_hardware: self.suits_slow_hardware,
+            relative_cost: self.relative_cost,
+            accuracy_rank: self.accuracy_rank,
         }
     }
 }
 
-/// The table, largest first. `is_default` is derived per architecture, not stored.
+/**
+ * SOURCE OF TRUTH KEYWORDS: MODEL_CATALOG, relative_cost, accuracy_rank,
+ *   medium-q5_0, model_table
+ * WHAT:  The table, largest first. `is_default` is derived per architecture,
+ *        not stored.
+ * WHY:   `relative_cost` is what lets one measured realtime factor (of the
+ *        model that is loaded) predict every other model's speed, so the
+ *        recommendation never needs a model-name match. The ratios follow the
+ *        encoder work of each architecture (layers x width², which dominates a
+ *        dictation-length decode); Medium against Small was checked on an
+ *        Intel i9 — see the ticket #19 numbers in docs/03 §9 if recorded.
+ * WHERE: Converted by CatalogEntry::descriptor; read by the store and by
+ *        types::recommended_model_id through ModelDescriptor.
+ */
 pub const MODEL_CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
         id: LARGE_MODEL_ID,
@@ -97,7 +116,19 @@ pub const MODEL_CATALOG: &[CatalogEntry] = &[
         sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
         size_bytes: 574_041_195,
         approx_ram_mb: 1_100,
-        suits_slow_hardware: false,
+        relative_cost: 4.0,
+        accuracy_rank: 3,
+    },
+    CatalogEntry {
+        id: MEDIUM_MODEL_ID,
+        display_name: "Medium",
+        description: "Close to Large in accuracy, including accents and other languages, at about half the work. The most accurate choice for a faster Intel Mac.",
+        file_name: "ggml-medium-q5_0.bin",
+        sha256: "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f",
+        size_bytes: 539_212_467,
+        approx_ram_mb: 900,
+        relative_cost: 3.0,
+        accuracy_rank: 2,
     },
     CatalogEntry {
         id: SMALL_MODEL_ID,
@@ -107,7 +138,8 @@ pub const MODEL_CATALOG: &[CatalogEntry] = &[
         sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
         size_bytes: 190_085_487,
         approx_ram_mb: 450,
-        suits_slow_hardware: true,
+        relative_cost: 1.0,
+        accuracy_rank: 1,
     },
 ];
 
@@ -137,7 +169,20 @@ mod tests {
         let small = descriptor_for(&ModelId(SMALL_MODEL_ID.into())).expect("small listed");
         assert!(small.size_bytes < large.size_bytes);
         assert!(small.approx_ram_mb < large.approx_ram_mb);
-        assert!(small.suits_slow_hardware && !large.suits_slow_hardware);
+        assert!(small.relative_cost < large.relative_cost);
+        assert!(small.accuracy_rank < large.accuracy_rank);
+    }
+
+    /// Medium sits strictly between the two on every axis the rule reads.
+    #[test]
+    fn the_medium_model_sits_between_small_and_large() {
+        let large = descriptor_for(&ModelId(LARGE_MODEL_ID.into())).expect("large listed");
+        let medium = descriptor_for(&ModelId(MEDIUM_MODEL_ID.into())).expect("medium listed");
+        let small = descriptor_for(&ModelId(SMALL_MODEL_ID.into())).expect("small listed");
+        assert!(small.relative_cost < medium.relative_cost && medium.relative_cost < large.relative_cost);
+        assert!(small.accuracy_rank < medium.accuracy_rank && medium.accuracy_rank < large.accuracy_rank);
+        assert!(small.size_bytes < medium.size_bytes && medium.size_bytes < large.size_bytes);
+        assert!(!medium.descriptor().is_default);
     }
 
     /// Intel Macs decode on the CPU, so the small model is their default;

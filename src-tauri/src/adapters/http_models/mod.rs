@@ -16,7 +16,7 @@ pub mod store;
 
 pub use catalog::{
     descriptor_for, CatalogEntry, DEFAULT_MODEL_ID, FALLBACK_MODEL_ID, LARGE_MODEL_ID,
-    MODEL_CATALOG, SMALL_MODEL_ID,
+    MEDIUM_MODEL_ID, MODEL_CATALOG, SMALL_MODEL_ID,
 };
 pub use download::{download_resumable, hash_file};
 pub use store::HttpModelStore;

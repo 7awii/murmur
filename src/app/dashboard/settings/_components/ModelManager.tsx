@@ -138,8 +138,8 @@ function SlowMacNotice({ realtimeFactor, modelName }: { realtimeFactor: number |
   const speed = realtimeFactor !== null && realtimeFactor > 0 ? ` (measured at ${realtimeFactor.toFixed(1)}× real time)` : "";
   return (
     <p className="hairline rounded-card bg-warning-soft px-3 py-2 text-caption text-text-secondary">
-      This Mac transcribes slowly{speed}. {modelName} is recommended here — download it, choose it as the Model above,
-      and restart Murmur.
+      This Mac transcribes slowly{speed}. {modelName} is the most accurate model expected to keep up here — download it,
+      choose it as the Model above, and restart Murmur.
     </p>
   );
 }
