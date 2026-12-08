@@ -578,6 +578,18 @@ fn build_capabilities() -> Vec<Capability> {
             ))],
         },
         Capability {
+            key: CapabilityKey::Conversations,
+            name: text("Conversations"),
+            description: text("Each dictation as a thread, live while you speak, on this machine only."),
+            requires: vec![],
+            engine_needs: vec![],
+            // Shown in its own window, not the dashboard sidebar.
+            nav: None,
+            hotkey: None,
+            metrics: vec![],
+            settings: vec![],
+        },
+        Capability {
             key: CapabilityKey::Updates,
             name: text("Updates"),
             description: text("Signed updates from GitHub Releases."),

@@ -70,11 +70,15 @@ murmur/
         │   ├── events.rs            #   typed events pushed to the frontend
         │   └── commands/            #   session · history · settings · stats
         │                            #   dictionary · models · engine · profiles
-        │                            #   system
+        │                            #   system · conversations
         ├── session/
         │   ├── machine.rs           # ★ the PURE FSM — returns Effects as data
         │   ├── actor.rs             # ★ the single owner; performs the effects
         │   └── settings_view.rs     #   typed per-session settings snapshot
+        │
+        ├── conversation/            # one owner of threads: dictations now,
+        │   ├── feed.rs              #   meetings and AI replies later. Fed by
+        │   └── thread.rs            #   the live transcript; links to History
         │
         ├── pipeline/
         │   ├── vad.rs               # speech detection, silence gating
@@ -96,11 +100,12 @@ murmur/
         │
         ├── services/                # ★ pure SQLite. one verb, one table.
         │   └── sessions · settings · dictionary · metrics · stats · profiles
+        │      · conversations · conversation_messages
         │
         ├── db/                      # connection (WAL, pragmas) + migrations/
         ├── types/                   # ★ every shared type. specta-derived.
         │   └── session · audio · transcript · engine · settings · metrics
-        │      · dictionary · language · numeric
+        │      · dictionary · language · numeric · conversation
         ├── error/                   # AppError — the ONLY error crossing IPC
         ├── config/paths.rs          # every filesystem location, resolved once
         └── telemetry/               # tracing setup + per-stage latency

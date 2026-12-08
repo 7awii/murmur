@@ -33,6 +33,7 @@ pub mod adapters;
 pub mod registry;
 
 // ── Domain ───────────────────────────────────────────────────────────────
+pub mod conversation;
 pub mod pipeline;
 pub mod services;
 pub mod session;
