@@ -1,7 +1,7 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: setting_keys, DICTATION_HOTKEY, DICTATION_MODE,
  *   CAPTURE_MODE, CANCEL_COUNTDOWN_MS, TRANSCRIPTION_MODEL, LANGUAGE,
- *   AUTO_PASTE, RESTORE_CLIPBOARD, RETENTION_DAYS, LAUNCH_AT_LOGIN
+ *   AUTO_PASTE, RESTORE_CLIPBOARD, RETENTION_DAYS, LAUNCH_AT_LOGIN, OUTPUT_LANGUAGE
  * WHAT:  Every setting key in the app, as a constant.
  * WHY:   These strings are database keys. A typo in one does not fail — it
  *        reads as an absent setting and silently falls back to the default,
@@ -26,6 +26,8 @@ pub const TRANSCRIPTION_MODEL: &str = "transcription.model";
 pub const LANGUAGE: &str = "transcription.language";
 pub const MY_LANGUAGES: &str = "transcription.my_languages";
 pub const FINALIZE_TIMEOUT_MS: &str = "transcription.finalize_timeout_ms";
+/// Original language or Translate to English. See types::TranscriptOutput.
+pub const OUTPUT_LANGUAGE: &str = "transcription.output";
 
 // ── Output ───────────────────────────────────────────────────────────────
 pub const AUTO_PASTE: &str = "output.auto_paste";

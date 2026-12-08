@@ -47,6 +47,7 @@ use crate::ports::permissions::OsPermission;
 use crate::types::settings::{ChoiceSource, SettingChoice};
 use crate::types::{
     EngineFeature, HotkeyBinding, KeyModifier, LatencyStage, SettingKind, SettingValue,
+    TranscriptOutput,
 };
 
 /// The table. Everything else in this module is a view onto it.
@@ -162,6 +163,12 @@ fn dynamic_choice(
         advanced: false,
         internal: false,
     }
+}
+
+/// Marks a setting as depending on an engine ability. See SettingDef.
+fn needs_engine(mut def: SettingDef, feature: EngineFeature) -> SettingDef {
+    def.requires_engine.push(feature);
+    def
 }
 
 /// Marks a setting as depending on an OS grant. See SettingDef.
@@ -375,6 +382,35 @@ fn build_capabilities() -> Vec<Capability> {
                     advanced: false,
                     internal: false,
                 },
+                /*
+                 * SOURCE OF TRUTH KEYWORDS: output_language_setting,
+                 *   translate_to_english
+                 * Option values come from TranscriptOutput::setting_value so
+                 * the stored string and its parser cannot drift. Detection
+                 * still names the SOURCE language; only the text is English.
+                 */
+                needs_engine(
+                    choice(
+                        keys::OUTPUT_LANGUAGE,
+                        "Output",
+                        "Keep your words in the language you spoke, or translate whatever you say into English. Needs a model that can translate — Large v3 Turbo cannot.",
+                        SettingSection::Transcription,
+                        &[
+                            (
+                                TranscriptOutput::Original.setting_value(),
+                                "Original language",
+                                "Text in the language you spoke",
+                            ),
+                            (
+                                TranscriptOutput::English.setting_value(),
+                                "Translate to English",
+                                "Any language you speak comes out as English text",
+                            ),
+                        ],
+                        TranscriptOutput::default().setting_value(),
+                    ),
+                    EngineFeature::Translate,
+                ),
             ],
         },
         Capability {
@@ -815,6 +851,7 @@ mod tests {
             keys::LANGUAGE,
             keys::MY_LANGUAGES,
             keys::FINALIZE_TIMEOUT_MS,
+            keys::OUTPUT_LANGUAGE,
             keys::AUTO_PASTE,
             keys::RESTORE_CLIPBOARD,
             keys::PASTE_DELAY_MS,

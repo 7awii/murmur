@@ -13,7 +13,9 @@
  */
 
 use crate::error::AppResult;
-use crate::types::{AudioChunk, EngineCapabilities, LanguageHint, TranscriptSegment};
+use crate::types::{
+    AudioChunk, EngineCapabilities, LanguageHint, TranscriptOutput, TranscriptSegment,
+};
 
 /**
  * SOURCE OF TRUTH KEYWORDS: TranscribeRequest
@@ -29,6 +31,10 @@ pub struct TranscribeRequest {
     pub language: LanguageHint,
     /// Vocabulary bias. Ignored by engines without EngineFeature::InitialPrompt.
     pub prompt: Option<String>,
+    /// Translate to English. `language` still names the SOURCE language, and
+    /// segments report the source; only the text is English. Ignored by
+    /// engines without EngineFeature::Translate.
+    pub output: TranscriptOutput,
 }
 
 pub trait TranscriptionEngine: Send + Sync {

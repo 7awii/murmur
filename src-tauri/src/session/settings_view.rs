@@ -20,7 +20,7 @@
 use crate::db::Database;
 use crate::registry::{self, keys};
 use crate::services;
-use crate::types::{CaptureMode, LanguageCode, LanguageCount, SettingValue};
+use crate::types::{CaptureMode, LanguageCode, LanguageCount, SettingValue, TranscriptOutput};
 
 /// Guard against a stored value that would make the app unusable.
 const MIN_COUNTDOWN_MS: u64 = 1_000;
@@ -35,6 +35,9 @@ pub struct SessionSettings {
     /// any language. Ordered most-used first: the order is the tie-breaker
     /// for a close detection (see adapters/whisper/language.rs).
     pub my_languages: Vec<LanguageCode>,
+    /// Text in the spoken language, or translated to English. Per-app via a
+    /// profile like any other setting.
+    pub output: TranscriptOutput,
     pub input_device: Option<String>,
     pub capture_mode: CaptureMode,
     pub cancel_countdown_ms: u64,
@@ -137,6 +140,9 @@ impl SessionSettings {
                 .into_iter()
                 .map(LanguageCode)
                 .collect(),
+            output: read_choice(stored, keys::OUTPUT_LANGUAGE)
+                .map(|value| TranscriptOutput::from_setting(&value))
+                .unwrap_or_default(),
             input_device,
             capture_mode,
             cancel_countdown_ms: read_number(stored, keys::CANCEL_COUNTDOWN_MS)
@@ -407,5 +413,25 @@ mod tests {
             _ => None,
         };
         assert!(resolved.is_none());
+    }
+
+    /// Original by default; a stored choice — or a profile layered over the
+    /// globals the way `load_for_app` does — switches the session to English.
+    #[test]
+    fn the_output_choice_loads_from_globals_and_app_profiles() {
+        assert_eq!(SessionSettings::from_stored(&empty()).output, TranscriptOutput::Original);
+
+        let english = || SettingValue::Choice(TranscriptOutput::English.setting_value().into());
+        let mut stored = empty();
+        stored.insert(keys::OUTPUT_LANGUAGE.to_string(), english());
+        assert_eq!(SessionSettings::from_stored(&stored).output, TranscriptOutput::English);
+
+        let mut layered = empty();
+        layered.insert(
+            keys::OUTPUT_LANGUAGE.to_string(),
+            SettingValue::Choice(TranscriptOutput::Original.setting_value().into()),
+        );
+        layered.extend([(keys::OUTPUT_LANGUAGE.to_string(), english())]);
+        assert!(SessionSettings::from_stored(&layered).output.translates());
     }
 }

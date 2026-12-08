@@ -47,5 +47,6 @@ pub use settings::{
     ChoiceSource, HotkeyBinding, KeyModifier, SettingChoice, SettingKind, SettingValue,
 };
 pub use transcript::{
-    LanguageCode, LanguageHint, LanguageVerdict, LiveTranscript, Transcript, TranscriptSegment,
+    LanguageCode, LanguageHint, LanguageVerdict, LiveTranscript, Transcript, TranscriptOutput,
+    TranscriptSegment, ENGLISH_OUTPUT_LANGUAGE,
 };

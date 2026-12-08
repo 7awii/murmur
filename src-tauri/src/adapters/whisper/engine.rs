@@ -27,7 +27,7 @@ use crate::error::{AppError, AppResult, ErrorAction, ErrorCode};
 use crate::ports::{TranscribeRequest, TranscriptionEngine};
 use crate::types::{
     AudioChunk, EngineCapabilities, EngineFeature, EngineId, LanguageCode, LanguageHint,
-    LanguageSupport, TranscriptSegment, TARGET_SAMPLE_RATE,
+    LanguageSupport, TranscriptOutput, TranscriptSegment, TARGET_SAMPLE_RATE,
 };
 
 use super::benchmark::measure_realtime_factor;
@@ -65,6 +65,8 @@ struct LoadedModel {
      */
     states: StatePool,
     context: WhisperContext,
+    /// Whether this model can run whisper's translate task. See model_can_translate.
+    translates: bool,
 }
 
 /**
@@ -176,17 +178,23 @@ impl WhisperEngine {
 
 impl TranscriptionEngine for WhisperEngine {
     fn capabilities(&self) -> EngineCapabilities {
+        let mut features = vec![
+            EngineFeature::Streaming,
+            EngineFeature::LanguageAutoDetect,
+            EngineFeature::InitialPrompt,
+            EngineFeature::Offline,
+        ];
+        // Declared only once a loaded model has proven it can: the default
+        // large-v3-turbo cannot, and offering the option would be a lie.
+        if self.inner.read().as_ref().is_some_and(|model| model.translates) {
+            features.push(EngineFeature::Translate);
+        }
         EngineCapabilities {
             id: EngineId(WHISPER_ENGINE_ID.to_string()),
             display_name: "Whisper".to_string(),
             // Whisper genuinely covers the full set; see LanguageSupport's WHY.
             languages: LanguageSupport::All,
-            features: vec![
-                EngineFeature::Streaming,
-                EngineFeature::LanguageAutoDetect,
-                EngineFeature::InitialPrompt,
-                EngineFeature::Offline,
-            ],
+            features,
             // 0.0 until prepare() has measured it on this machine.
             realtime_factor: *self.measured_factor.read(),
             slow_hardware: crate::types::is_slow_hardware(*self.measured_factor.read()),
@@ -285,9 +293,17 @@ impl TranscriptionEngine for WhisperEngine {
         }
 
         *self.measured_factor.write() = measurement.factor;
+        let translates = model_can_translate(
+            context.is_multilingual(),
+            context.model_n_audio_layer(),
+            context.model_n_text_layer(),
+        );
+        tracing::info!(translates, "translate task support");
+
         *self.inner.write() = Some(LoadedModel {
             context,
             states: StatePool::seeded(state),
+            translates,
         });
 
         Ok(())
@@ -336,6 +352,10 @@ impl TranscriptionEngine for WhisperEngine {
             return Ok(Vec::new());
         }
 
+        // A model that cannot translate ignores the request rather than
+        // returning untranslated text that the rules would then treat as English.
+        let output = if model.translates { request.output } else { TranscriptOutput::Original };
+
         let prompt = request
             .prompt
             .as_deref()
@@ -382,6 +402,7 @@ impl TranscriptionEngine for WhisperEngine {
             chunk.samples.len(),
             language,
             prompt.as_deref(),
+            output.translates(),
             self.n_threads,
         );
 
@@ -411,6 +432,10 @@ impl TranscriptionEngine for WhisperEngine {
         // entries. See hallucination.rs::LIKELY_SILENCE_RMS_DBFS.
         let level_dbfs = rms_dbfs(&chunk.samples);
 
+        // The blocklist matches TEXT, so translated output is checked against
+        // the English list; `detected` stays the source language for the lock.
+        let text_language = output.text_language(detected.clone());
+
         // Any guard firing means this decode is suspect, so its language must
         // not lock the recording — an invented "وشكرا لكم على المشاهدة" is the
         // signature of a wrong pin, not evidence for one.
@@ -431,7 +456,7 @@ impl TranscriptionEngine for WhisperEngine {
             let no_speech = segment.no_speech_probability();
             if is_hallucination(
                 &text,
-                detected.as_ref().map(LanguageCode::as_str),
+                text_language.as_ref().map(LanguageCode::as_str),
                 no_speech,
                 level_dbfs,
             ) {
@@ -479,6 +504,24 @@ impl TranscriptionEngine for WhisperEngine {
 
         Ok(segments)
     }
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: model_can_translate, translate_support,
+ *   pruned_decoder, large_v3_turbo
+ * WHAT:  Whether a model can run whisper's translate task, from its shape.
+ * WHY:   large-v3-turbo and the distil models keep the 32-layer encoder but
+ *        prune the decoder to 4 or 2 layers, and that fine-tune dropped the
+ *        translation data: measured on turbo, Arabic with translate on came
+ *        back as Arabic, while Small and Medium returned English. Every
+ *        original OpenAI checkpoint has as many decoder layers as encoder
+ *        layers, so a pruned decoder is the signal — read from the loaded
+ *        model, never from its file name. English-only models cannot either.
+ * WHERE: Computed once in prepare(); gates EngineFeature::Translate and the
+ *        per-decode output in transcribe().
+ */
+fn model_can_translate(multilingual: bool, audio_layers: c_int, text_layers: c_int) -> bool {
+    multilingual && text_layers > 0 && text_layers == audio_layers
 }
 
 /**
@@ -539,8 +582,24 @@ mod tests {
         assert!(caps.has(EngineFeature::InitialPrompt));
         assert!(caps.has(EngineFeature::Streaming));
         assert!(caps.has(EngineFeature::LanguageAutoDetect));
+        // Unknown until a model has loaded and proven it can.
+        assert!(!caps.has(EngineFeature::Translate));
         assert!(caps.has(EngineFeature::Offline));
         assert!(matches!(caps.languages, LanguageSupport::All));
+    }
+
+    #[test]
+    fn only_full_decoder_multilingual_models_translate() {
+        // tiny / small / medium / large-v3: decoder as deep as the encoder.
+        assert!(model_can_translate(true, 4, 4));
+        assert!(model_can_translate(true, 12, 12));
+        assert!(model_can_translate(true, 24, 24));
+        assert!(model_can_translate(true, 32, 32));
+        // large-v3-turbo (4) and distil-large (2): pruned decoder.
+        assert!(!model_can_translate(true, 32, 4));
+        assert!(!model_can_translate(true, 32, 2));
+        // English-only models have nothing to translate from.
+        assert!(!model_can_translate(false, 12, 12));
     }
 
     #[test]

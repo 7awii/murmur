@@ -51,7 +51,15 @@ pub fn detect_language(
     candidates: &[LanguageCode],
     n_threads: c_int,
 ) -> Option<LanguageVerdict> {
-    let mut setup = build_full_params(profile, samples.len(), Some(SETUP_LANGUAGE), None, n_threads);
+    let mut setup = build_full_params(
+        profile,
+        samples.len(),
+        Some(SETUP_LANGUAGE),
+        None,
+        // Setup never decodes text, so the output choice is irrelevant here.
+        false,
+        n_threads,
+    );
     setup.set_duration_ms(DETECTION_SETUP_MS);
 
     let threads = usize::try_from(n_threads).unwrap_or(1).max(1);
