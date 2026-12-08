@@ -263,12 +263,7 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
         tracing::error!(error = %err, "could not register the dictation hotkey; the app will start without it");
     }
     watch_settings_for_rebinds(app);
-    prepare_engine(
-        app,
-        Arc::clone(&ports.engine),
-        Arc::clone(&ports.models),
-        model_id,
-    );
+    prepare_engine(state.session_context(), model_id);
     show_first_window(app, &db, &ports, &paths, &state.active_model)?;
     show_dashboard_on_launch(app);
     show_overlays_on_launch(app);
@@ -411,15 +406,17 @@ fn worth_warming(state: &crate::types::ModelState) -> bool {
  *        means the model is warm before the user can reach for the key.
  *        A missing model file is not an error at this point: onboarding has not
  *        run yet, and the download is its job.
- * WHERE: Called once by setup, after the windows exist.
+ *
+ *        Every outcome is ANNOUNCED (session/engine_state.rs): Loading, then
+ *        Ready, or Failed with the reason — including "no model yet", which is
+ *        a real reason a press cannot transcribe, not a state to wait out.
+ *        That is what lets an early press record while this runs instead of
+ *        being refused.
+ * WHERE: Called once by setup, after the windows exist. Onboarding's download
+ *        re-runs the prepare half through EngineAnnouncer::spawn_prepare.
  */
-fn prepare_engine(
-    app: &AppHandle,
-    engine: Arc<dyn crate::ports::TranscriptionEngine>,
-    models: Arc<dyn crate::ports::ModelStore>,
-    model_id: crate::types::ModelId,
-) {
-    let app = app.clone();
+fn prepare_engine(ctx: crate::ipc::context::SessionContext, model_id: crate::types::ModelId) {
+    let announcer = ctx.engine_announcer();
     std::thread::Builder::new()
         .name("murmur-engine-warmup".into())
         .spawn(move || {
@@ -444,6 +441,8 @@ fn prepare_engine(
              * waiting on a ~1.5s load, so the hash costs nothing anyone is
              * watching.
              */
+            let engine = Arc::clone(&ctx.ports.engine);
+            let models = Arc::clone(&ctx.ports.models);
             let installed = tauri::async_runtime::block_on(models.status(&model_id))
                 .map(|status| worth_warming(&status.state))
                 .unwrap_or(false);
@@ -453,27 +452,30 @@ fn prepare_engine(
                     model = model_id.as_str(),
                     "no model on disk yet; leaving the download to onboarding"
                 );
+                let err = AppError::new(
+                    crate::error::ErrorCode::ModelMissing,
+                    "The transcription model has not been downloaded yet.",
+                );
+                announcer.announce(crate::types::EngineState::failed(&err));
                 return;
             }
 
             if let Err(err) = tauri::async_runtime::block_on(models.ensure(&model_id)) {
                 tracing::info!(error = %err, "model could not be verified; onboarding will fetch it");
+                announcer.announce(crate::types::EngineState::failed(&err));
                 return;
             }
 
             let started = std::time::Instant::now();
-            match engine.prepare() {
+            match announcer.prepare_and_announce() {
                 Ok(()) => tracing::info!(
                     elapsed_ms = started.elapsed().as_millis() as u64,
                     realtime_factor = engine.capabilities().realtime_factor,
                     "engine warm"
                 ),
-                Err(err) => {
-                    // Expected on a first run — the model has not been
-                    // downloaded yet. Onboarding will call prepare again.
-                    tracing::info!(error = %err, "engine not ready yet");
-                    let _ = &app;
-                }
+                // Announced as Failed with its reason; a re-download from
+                // onboarding or the model manager prepares again.
+                Err(err) => tracing::info!(error = %err, "engine not ready"),
             }
 
             verify_unchecked_models(models.as_ref());

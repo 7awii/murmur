@@ -1,5 +1,6 @@
 /**
- * SOURCE OF TRUTH KEYWORDS: StateDot, StateDotProps, StateTone, TONE_CLASS
+ * SOURCE OF TRUTH KEYWORDS: StateDot, StateDotProps, StateTone, TONE_CLASS,
+ *   warming, isWarming
  * WHAT:  A session status dot, in the tone of the current state, breathing
  *        while recording.
  * WHY:   THERE ARE ONLY TWO TONES NOW, and that is the point. The app has no
@@ -22,7 +23,7 @@ import type { SessionState } from "@/lib/bindings";
 import { isTransientFailure } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 
-export type StateTone = "ink" | "danger";
+export type StateTone = "ink" | "warming" | "danger";
 
 export interface StateDotProps {
   tone: StateTone;
@@ -32,6 +33,8 @@ export interface StateDotProps {
 
 const TONE_CLASS: Readonly<Record<StateTone, string>> = {
   ink: "bg-text-primary",
+  // Recording, engine still loading: the same dot, quieter. docs/04 §7.
+  warming: "bg-text-tertiary",
   danger: "bg-danger",
 };
 
@@ -56,6 +59,18 @@ export function StateDot({ tone, pulsing = false }: StateDotProps) {
  * WHERE: The pill and the floating bubble.
  */
 export function toneForState(state: SessionState): StateTone {
+  if (isWarming(state)) return "warming";
   if (state.kind !== "FAILED") return "ink";
   return isTransientFailure(state.code) ? "ink" : "danger";
+}
+
+/**
+ * WHAT:  Recording while the engine is still loading.
+ * WHY:   The audio is being kept and will be transcribed once the engine is
+ *        warm, so this is "keep talking", never "try again". One predicate so
+ *        the pill and the bubble cannot disagree about it.
+ * WHERE: toneForState, the pill's waveform, the bubble's waveform.
+ */
+export function isWarming(state: SessionState): boolean {
+  return state.kind === "RECORDING" && state.warming;
 }

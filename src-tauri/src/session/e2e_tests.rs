@@ -165,6 +165,8 @@ struct RecordingEventSink {
     transcripts: Mutex<Vec<LiveTranscript>>,
     /// Every conversation message upsert, in emission order.
     messages: Mutex<Vec<crate::types::ConversationMessage>>,
+    /// Every engine-state announcement, in emission order.
+    engine_states: Mutex<Vec<crate::types::EngineState>>,
 }
 
 impl EventSink for RecordingEventSink {
@@ -196,6 +198,9 @@ impl EventSink for RecordingEventSink {
         _model_id: crate::types::ModelId,
         _state: crate::types::ModelState,
     ) {
+    }
+    fn engine_state_changed(&self, state: &crate::types::EngineState) {
+        self.engine_states.lock().push(state.clone());
     }
 }
 
@@ -420,6 +425,9 @@ mod live_transcript;
 
 /// The conversation feed behind the real actor: final link and cancel marker.
 mod conversation;
+
+/// A press while the engine is still warming: held, released, delivered once.
+mod warm_up;
 
 #[cfg(test)]
 mod tests {

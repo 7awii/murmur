@@ -47,6 +47,7 @@ impl EventSink for CapturingSink {
     fn set_pill_visible(&self, _visible: bool) {}
     fn download_progress(&self, _progress: DownloadProgress) {}
     fn model_state_changed(&self, _model_id: ModelId, _state: ModelState) {}
+    fn engine_state_changed(&self, _state: &crate::types::EngineState) {}
     fn set_cancel_key_active(&self, _active: bool) {}
 }
 

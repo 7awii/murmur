@@ -1,7 +1,7 @@
 /**
- * SOURCE OF TRUTH KEYWORDS: state-dot-barrel, StateDot, StateTone
+ * SOURCE OF TRUTH KEYWORDS: state-dot-barrel, StateDot, StateTone, isWarming
  * WHAT:  Barrel for the session status dot.
  * WHERE: Re-exported by src/components/global/index.ts.
  */
 
-export { StateDot, toneForState, type StateDotProps, type StateTone } from "./StateDot";
+export { StateDot, isWarming, toneForState, type StateDotProps, type StateTone } from "./StateDot";
