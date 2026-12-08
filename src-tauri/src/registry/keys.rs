@@ -63,3 +63,5 @@ pub const OVERLAY_BUBBLE_POSITION: &str = "overlay.bubble.position";
 pub const OVERLAY_CHAT_POSITION: &str = "overlay.chat.position";
 /// The floating bubble is on (shown at launch and kept while Murmur runs).
 pub const BUBBLE_ENABLED: &str = "bubble.enabled";
+/// The pill shows the latest live words beside its waveform while recording.
+pub const PILL_SHOW_LIVE_WORDS: &str = "pill.show_live_words";

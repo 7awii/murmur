@@ -26,7 +26,7 @@ import { useTauriEvent } from "@/lib/use-event";
 import { readNumberToken } from "@/lib/motion";
 import { Waveform, type WaveformHandle } from "@/components/global/waveform";
 
-export function LiveWaveform({ className }: { className?: string }) {
+export function LiveWaveform({ className, bars }: { className?: string; bars?: number }) {
   const waveform = useRef<WaveformHandle>(null);
   // Read once: this runs on every audio frame, and getComputedStyle there
   // would cost a style resolution per frame.
@@ -41,5 +41,5 @@ export function LiveWaveform({ className }: { className?: string }) {
     waveform.current?.push(Math.pow(ratio, curve.gamma));
   });
 
-  return <Waveform ref={waveform} className={className} />;
+  return <Waveform ref={waveform} bars={bars} className={className} />;
 }

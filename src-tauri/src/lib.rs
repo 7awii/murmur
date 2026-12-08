@@ -42,6 +42,7 @@ pub mod session;
 pub mod bootstrap;
 pub mod ipc;
 pub mod overlay;
+pub mod pill_words;
 pub mod tray;
 
 use tauri::Manager;

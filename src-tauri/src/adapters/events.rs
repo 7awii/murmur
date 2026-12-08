@@ -72,6 +72,10 @@ impl EventSink for TauriEventSink {
     }
 
     fn transcript_updated(&self, transcript: &LiveTranscript) {
+        // The pill's words and width follow this stream, as its frame follows
+        // session state above; the domain never learns the pill exists.
+        crate::pill_words::observe_transcript(&self.app, transcript);
+
         if let Err(err) = (TranscriptUpdated {
             transcript: transcript.clone(),
         })

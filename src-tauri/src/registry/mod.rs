@@ -671,6 +671,13 @@ fn build_capabilities() -> Vec<Capability> {
                     SettingSection::General,
                     false,
                 ),
+                toggle(
+                    keys::PILL_SHOW_LIVE_WORDS,
+                    "Live words in the pill",
+                    "While you speak, the pill shows your latest words beside the waveform.",
+                    SettingSection::General,
+                    true,
+                ),
                 remembered_position(keys::OVERLAY_BUBBLE_POSITION, "Bubble position"),
                 remembered_position(keys::OVERLAY_CHAT_POSITION, "Chat window position"),
             ],
@@ -862,6 +869,7 @@ mod tests {
             keys::OVERLAY_BUBBLE_POSITION,
             keys::OVERLAY_CHAT_POSITION,
             keys::BUBBLE_ENABLED,
+            keys::PILL_SHOW_LIVE_WORDS,
         ] {
             assert!(
                 setting_def(key).is_some(),
