@@ -1,6 +1,7 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: MessageBubble, MessageBubbleProps, TONE_FOR_KIND,
- *   MessageKind, copy-transcript, cancelled-marker, fix-a-word
+ *   MessageKind, copy-transcript, cancelled-marker, fix-a-word, deleted-message,
+ *   voice-command-caption
  * WHAT:  Draws one ConversationMessage — one spoken segment — as a ChatBubble:
  *        the tone by its kind, a listening dot while live, a Copy button with a
  *        check while final, and a wordless marker when cancelled.
@@ -14,6 +15,9 @@
  *        for copying one bubble. Clicking a word or selecting a phrase of a
  *        final bubble opens WordCorrection beneath it; the pick's offset is
  *        moved past the trimmed leading space so it indexes message.text.
+ *        `delivery` (read from History) adds two looks: DELETED strikes the
+ *        words through ("delete that" took the paste back) and is not
+ *        pickable; COMMAND is a caption, because the words were an instruction.
  * WHERE: The renderMessage slot of ChatThread in src/app/chat/Chat.tsx.
  */
 
@@ -52,12 +56,17 @@ export function MessageBubble({ message, copied, onCopy }: MessageBubbleProps) {
   }
 
   const words = message.text.trim();
+  // A voice command is an instruction, not words that went anywhere.
+  if (message.delivery === "COMMAND") return <ChatBubble tone="cancelled">Voice command — “{words}”</ChatBubble>;
+
+  const deleted = message.delivery === "DELETED";
   const canCopy = words.length > 0;
   const lead = message.text.length - message.text.trimStart().length;
   return (
     <ChatBubble
       tone={tone}
-      onPickText={tone === "final" ? setPick : undefined}
+      onPickText={tone === "final" && !deleted ? setPick : undefined}
+      indicator={deleted ? <span className="shrink-0 text-caption text-text-tertiary">Deleted</span> : undefined}
       footer={
         pick ? (
           <WordCorrection
@@ -82,7 +91,7 @@ export function MessageBubble({ message, copied, onCopy }: MessageBubbleProps) {
         ) : null
       }
     >
-      {words}
+      {deleted ? <span className="text-text-tertiary line-through">{words}</span> : words}
     </ChatBubble>
   );
 }

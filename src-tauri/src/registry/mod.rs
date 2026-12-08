@@ -494,8 +494,8 @@ fn build_capabilities() -> Vec<Capability> {
                 ),
                 toggle(
                     keys::SPOKEN_COMMANDS,
-                    "Spoken formatting",
-                    "Turn “new line”, “new paragraph”, “comma” and “period” into the thing you said.",
+                    "Voice commands",
+                    "Turn “new line”, “comma” and “full stop” (or “سطر جديد”, “فاصلة”, “نقطة”) into the thing you said, and say only “delete that” or “undo” (“امسح ذلك”, “تراجع”) to take back the last paste.",
                     SettingSection::Output,
                     true,
                 ),

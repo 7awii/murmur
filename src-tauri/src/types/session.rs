@@ -163,7 +163,11 @@ impl SessionOutcome {
  * WHY:   ClipboardOnly is a SUCCESS, not a failure — the app is fully useful
  *        without Accessibility permission, and treating the fallback as an
  *        error would nag a user whose setup is working as intended.
- * WHERE: Set by pipeline/deliver.rs; shown as a badge in History.
+ *        Deleted and Command are set by voice commands (session/
+ *        voice_commands.rs). The column is free text, so a new kind needs no
+ *        migration; an unknown one reads back as None.
+ * WHERE: Set by session/delivery.rs; shown as a badge in History and on the
+ *        chat bubble (ConversationMessage::delivery).
  */
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -174,6 +178,10 @@ pub enum DeliveryKind {
     ClipboardOnly,
     /// Nothing was delivered.
     None,
+    /// Pasted, then taken back by a "delete that" / "undo" voice command.
+    Deleted,
+    /// The dictation was itself a voice command; its words were never pasted.
+    Command,
 }
 
 impl DeliveryKind {
@@ -182,6 +190,8 @@ impl DeliveryKind {
             DeliveryKind::Pasted => "pasted",
             DeliveryKind::ClipboardOnly => "clipboard_only",
             DeliveryKind::None => "none",
+            DeliveryKind::Deleted => "deleted",
+            DeliveryKind::Command => "command",
         }
     }
 
@@ -192,6 +202,8 @@ impl DeliveryKind {
             "pasted" => Some(DeliveryKind::Pasted),
             "clipboard_only" => Some(DeliveryKind::ClipboardOnly),
             "none" => Some(DeliveryKind::None),
+            "deleted" => Some(DeliveryKind::Deleted),
+            "command" => Some(DeliveryKind::Command),
             _ => None,
         }
     }

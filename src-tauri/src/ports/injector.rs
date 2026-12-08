@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: TextInjector, InjectionOutcome, InjectionRequest,
- *   FrontmostApp, deliver
+ *   FrontmostApp, deliver, erase, undo
  * WHAT:  The trait that puts finished text where the user was typing.
  * WHY:   Returns an outcome rather than a bare Result because clipboard-only is
  *        a SUCCESS. The app is fully useful without Accessibility permission,
@@ -121,4 +121,15 @@ pub trait TextInjector: Send + Sync {
     /// Write to the clipboard and, if permitted, paste. Never returns Err for a
     /// missing permission — that is a clipboard-only outcome.
     fn deliver(&self, request: &InjectionRequest) -> AppResult<InjectionOutcome>;
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: erase, undo, take_back_paste
+     * Keystrokes into whatever app is frontmost, to take a paste back: Backspace
+     * `count` times, or ⌘Z once. Unlike `deliver` these have no clipboard to
+     * fall back on, so a missing Accessibility grant or active Secure Input is
+     * an Err the caller turns into a notice. The caller has already checked
+     * the frontmost app is the one that was pasted into.
+     */
+    fn erase(&self, count: usize) -> AppResult<()>;
+    fn undo(&self) -> AppResult<()>;
 }

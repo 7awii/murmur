@@ -1,6 +1,6 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: HistoryRow, SessionSummary, OutcomeBadge,
- *   firstLine, DeliveryKind, SessionOutcome
+ *   firstLine, DeliveryKind, SessionOutcome, DELIVERY_LABEL
  * WHAT:  One history row: the first line of the transcript, then duration ·
  *        language · word count · relative time, with a badge when the session
  *        did not deliver cleanly.
@@ -24,7 +24,7 @@
 
 import { cn } from "@/lib/utils";
 import { formatClock, formatCount, formatLanguage, formatRelativeTime } from "@/lib/format";
-import type { SessionOutcome, SessionSummary } from "@/lib/bindings";
+import type { DeliveryKind, SessionOutcome, SessionSummary } from "@/lib/bindings";
 
 const OUTCOME_TONE: Readonly<Record<SessionOutcome, string>> = {
   DELIVERED: "",
@@ -36,6 +36,15 @@ const OUTCOME_LABEL: Readonly<Record<SessionOutcome, string>> = {
   DELIVERED: "",
   FAILED: "Failed",
   ORPHANED: "Recovered",
+};
+
+/** Where the words went, when that is worth a word on the row. */
+const DELIVERY_LABEL: Readonly<Record<DeliveryKind, string | null>> = {
+  PASTED: null,
+  NONE: null,
+  CLIPBOARD_ONLY: "Clipboard only",
+  DELETED: "Deleted",
+  COMMAND: "Voice command",
 };
 
 function firstLine(session: SessionSummary): string | null {
@@ -59,7 +68,7 @@ export function HistoryRow({ session }: { session: SessionSummary }) {
     session.language !== null ? formatLanguage(session.language) : null,
     session.word_count !== null ? `${formatCount(session.word_count)} words` : null,
     formatRelativeTime(session.started_at_ms),
-    session.delivery === "CLIPBOARD_ONLY" ? "Clipboard only" : null,
+    DELIVERY_LABEL[session.delivery],
   ].filter((entry): entry is string => entry !== null);
 
   return (

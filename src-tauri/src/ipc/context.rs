@@ -31,7 +31,9 @@ use crate::ports::{
 };
 use crate::registry::CapabilityKey;
 use crate::session::engine_state::EngineAnnouncer;
+use crate::session::last_delivery::DeliveryLedger;
 use crate::session::live_transcript::LiveText;
+use crate::session::voice_commands::CommandView;
 use crate::session::SessionEvent;
 use crate::types::{EngineState, ModelId, SessionState};
 
@@ -172,6 +174,9 @@ pub struct AppState {
     /// The conversation owner's in-memory side. The same Arc the session
     /// context holds, so a thread read here includes the live message.
     pub conversations: Arc<ConversationFeed>,
+    /// The last paste, shared with the session context so a paste from the
+    /// insert_text command and one from the delivery worker are one record.
+    pub ledger: Arc<DeliveryLedger>,
 }
 
 impl AppState {
@@ -193,6 +198,7 @@ impl AppState {
             published_state: Arc::new(Mutex::new(SessionState::Idle)),
             engine_state: Arc::new(Mutex::new(EngineState::assume(ports.engine.is_ready()))),
             conversations: Arc::new(ConversationFeed::new()),
+            ledger: Arc::new(DeliveryLedger::new()),
             ports,
         }
     }
@@ -244,6 +250,7 @@ impl AppState {
             published_state: Arc::clone(&self.published_state),
             engine_state: Arc::clone(&self.engine_state),
             conversations: Arc::clone(&self.conversations),
+            ledger: Arc::clone(&self.ledger),
         }
     }
 
@@ -305,6 +312,7 @@ pub struct SessionContext {
     published_state: Arc<Mutex<SessionState>>,
     engine_state: Arc<Mutex<EngineState>>,
     pub conversations: Arc<ConversationFeed>,
+    pub ledger: Arc<DeliveryLedger>,
 }
 
 impl SessionContext {
@@ -316,6 +324,7 @@ impl SessionContext {
             published_state: Arc::new(Mutex::new(SessionState::Idle)),
             engine_state: Arc::new(Mutex::new(EngineState::assume(ports.engine.is_ready()))),
             conversations: Arc::new(ConversationFeed::new()),
+            ledger: Arc::new(DeliveryLedger::new()),
             ports,
         }
     }
@@ -354,6 +363,18 @@ impl SessionContext {
             enhancer: self.ports.enhancer.as_ref(),
             events: self.ports.events.as_ref(),
             conversations: &self.conversations,
+        }
+    }
+
+    /// The borrowed view session/voice_commands.rs acts through, built here
+    /// for the same reason as live_text.
+    pub fn command_view(&self) -> CommandView<'_> {
+        CommandView {
+            db: &self.db,
+            injector: self.ports.injector.as_ref(),
+            events: self.ports.events.as_ref(),
+            conversations: &self.conversations,
+            ledger: &self.ledger,
         }
     }
 }

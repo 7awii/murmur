@@ -352,6 +352,16 @@ export type ConversationMessage = {
 	session_id: SessionId | null,
 	language: LanguageCode | null,
 	created_at: number,
+	/**
+	 * 
+	 *      * SOURCE OF TRUTH KEYWORDS: message_delivery, message_status, Deleted
+	 *      * What became of a final transcript's words — pasted, clipboard only,
+	 *      * deleted by "delete that", a voice command. Read from the History row
+	 *      * like the words themselves, never stored on the message, so History and
+	 *      * chat cannot disagree. None for every other kind.
+	 *      
+	 */
+	delivery: DeliveryKind | null,
 };
 
 /**
@@ -437,7 +447,11 @@ export type DeleteProfileInput = {
  *  * WHY:   ClipboardOnly is a SUCCESS, not a failure — the app is fully useful
  *  *        without Accessibility permission, and treating the fallback as an
  *  *        error would nag a user whose setup is working as intended.
- *  * WHERE: Set by pipeline/deliver.rs; shown as a badge in History.
+ *  *        Deleted and Command are set by voice commands (session/
+ *  *        voice_commands.rs). The column is free text, so a new kind needs no
+ *  *        migration; an unknown one reads back as None.
+ *  * WHERE: Set by session/delivery.rs; shown as a badge in History and on the
+ *  *        chat bubble (ConversationMessage::delivery).
  *  
  */
 export type DeliveryKind = 
@@ -446,7 +460,11 @@ export type DeliveryKind =
 /**  Clipboard written; paste skipped or refused. Still a success. */
 "CLIPBOARD_ONLY" | 
 /**  Nothing was delivered. */
-"NONE";
+"NONE" | 
+/**  Pasted, then taken back by a "delete that" / "undo" voice command. */
+"DELETED" | 
+/**  The dictation was itself a voice command; its words were never pasted. */
+"COMMAND";
 
 /**
  * 
@@ -635,7 +653,12 @@ export type ErrorCode = "MICROPHONE_DENIED" | "ACCESSIBILITY_DENIED" |
  *  The device opened and delivered pure silence — the capture path is
  *  broken rather than the room being quiet. See AppError::microphone_silent.
  */
-"MICROPHONE_SILENT" | "AUDIO_FORMAT_UNSUPPORTED" | "MODEL_MISSING" | "MODEL_DOWNLOAD_FAILED" | "MODEL_CHECKSUM_MISMATCH" | "ENGINE_NOT_READY" | "ENGINE_UNSUPPORTED_LANGUAGE" | "TRANSCRIPTION_FAILED" | "SESSION_ALREADY_ACTIVE" | "SESSION_NOT_FOUND" | "ILLEGAL_TRANSITION" | "FINALIZE_TIMEOUT" | "SECURE_INPUT_ACTIVE" | "INJECTION_FAILED" | "CLIPBOARD_UNAVAILABLE" | "HOTKEY_CONFLICT" | "HOTKEY_REGISTRATION_FAILED" | "INVALID_INPUT" | "NOT_FOUND" | "DATABASE" | "IO" | "NETWORK" | "INTERNAL";
+"MICROPHONE_SILENT" | "AUDIO_FORMAT_UNSUPPORTED" | "MODEL_MISSING" | "MODEL_DOWNLOAD_FAILED" | "MODEL_CHECKSUM_MISMATCH" | "ENGINE_NOT_READY" | "ENGINE_UNSUPPORTED_LANGUAGE" | "TRANSCRIPTION_FAILED" | "SESSION_ALREADY_ACTIVE" | "SESSION_NOT_FOUND" | "ILLEGAL_TRANSITION" | "FINALIZE_TIMEOUT" | "SECURE_INPUT_ACTIVE" | "INJECTION_FAILED" | "CLIPBOARD_UNAVAILABLE" | 
+/**
+ *  "Delete that" / "undo" was heard but the last paste may not be taken
+ *  back (none, too old, another app in front). The message says which.
+ */
+"VOICE_COMMAND_REFUSED" | "HOTKEY_CONFLICT" | "HOTKEY_REGISTRATION_FAILED" | "INVALID_INPUT" | "NOT_FOUND" | "DATABASE" | "IO" | "NETWORK" | "INTERNAL";
 
 /**
  * 

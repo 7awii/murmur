@@ -2,8 +2,9 @@
  * SOURCE OF TRUTH KEYWORDS: create_session, finalize_session, get_session,
  *   list_sessions, search_sessions, delete_session, delete_all_sessions,
  *   find_orphans, mark_orphaned, purge_older_than, NewSession, row_to_summary,
- *   update_final_text
+ *   update_final_text, set_delivery
  * WHAT:  Pure SQLite access to the sessions table. One verb per function.
+ *        set_delivery re-marks a row after a voice command.
  * WHY:   No business rules live here — no deciding what an outcome means, no
  *        calling another service, no orchestration. That is what keeps these
  *        functions reusable by the FSM, by crash recovery and by the History
@@ -125,6 +126,23 @@ pub fn update_final_text(
         conn.execute(
             "UPDATE sessions SET final_text = ?2, word_count = ?3 WHERE id = ?1",
             params![id.as_str(), final_text, word_count],
+        )?;
+        Ok(())
+    })
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: set_delivery, mark_deleted
+ * WHAT:  Overwrites where a session's words ended up.
+ * WHY:   Delivery can change after the row is final: "delete that" takes a
+ *        paste back. Deciding WHEN it changes belongs to the caller.
+ * WHERE: Called by session/voice_commands.rs.
+ */
+pub fn set_delivery(db: &Database, id: &SessionId, delivery: DeliveryKind) -> AppResult<()> {
+    db.with_connection(|conn| {
+        conn.execute(
+            "UPDATE sessions SET delivery = ?2 WHERE id = ?1",
+            params![id.as_str(), delivery.as_str()],
         )?;
         Ok(())
     })
@@ -284,6 +302,17 @@ mod tests {
             },
         )?;
         Ok(session_id)
+    }
+
+    #[test]
+    fn a_delivery_can_be_re_marked_and_reads_back() -> AppResult<()> {
+        let db = Database::open_in_memory()?;
+        let id = seed(&db, "s1", 1000)?;
+        for kind in [DeliveryKind::Deleted, DeliveryKind::Command, DeliveryKind::Pasted] {
+            set_delivery(&db, &id, kind)?;
+            assert_eq!(get_session(&db, &id)?.map(|row| row.delivery), Some(kind));
+        }
+        Ok(())
     }
 
     #[test]
