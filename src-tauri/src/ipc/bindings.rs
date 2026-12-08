@@ -54,6 +54,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::conversations::list_conversations,
             commands::conversations::get_conversation,
             commands::conversations::list_conversation_page,
+            commands::conversations::correct_message,
             commands::files::save_text_file,
             // Settings and the registry mirror
             commands::settings::get_settings,
@@ -88,6 +89,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::overlays::bubble_click,
             commands::overlays::hide_bubble,
             commands::overlays::close_chat,
+            commands::overlays::set_chat_text_input,
             commands::overlays::open_settings,
             // Updates
             commands::updates::get_app_version,

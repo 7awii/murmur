@@ -9,8 +9,9 @@
  *        is gone, deleted or purged from History, the message is left out
  *        rather than shown as an empty bubble: the user removed those words.
  *        A stacked segment reads only its span of that text; a span that no
- *        longer fits the text (never expected — History text is not edited)
- *        is left out the same way rather than slicing mid-character.
+ *        longer fits the text (never expected — a word fixed from the chat
+ *        edits that text and moves the spans with it, correct.rs) is left out
+ *        the same way rather than slicing mid-character.
  * WHERE: Called by ipc/commands/conversations.rs (get_conversation).
  */
 
@@ -49,7 +50,7 @@ impl ConversationFeed {
  * WHAT:  A stored row -> the message a view renders, or None when its words
  *        no longer exist.
  */
-fn resolve_message(db: &Database, stored: StoredMessage) -> AppResult<Option<ConversationMessage>> {
+pub(super) fn resolve_message(db: &Database, stored: StoredMessage) -> AppResult<Option<ConversationMessage>> {
     let text = match stored.kind {
         MessageKind::TranscriptFinal => {
             let linked = match &stored.session_id {

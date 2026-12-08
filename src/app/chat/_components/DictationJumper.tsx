@@ -8,15 +8,16 @@
  *        non-activating panel that never takes focus, and a native popup menu
  *        expects a key window. Picking from a list the app itself supplies is
  *        a choice, not free input, so there is no schema to validate. Closes on
- *        a pick, on Escape and on a press outside it.
+ *        a pick, on Escape and on a press outside it (useDismiss).
  *        Was ThreadSwitcher, which switched between separate threads; the
  *        chat is now one continuous feed, so picking a dictation moves the
  *        reader through it instead.
  * WHERE: The header of src/app/chat/Chat.tsx, fed by useConversationFeed.
  */
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
+import { useDismiss } from "@/lib";
 
 /** One entry of the menu: what to show and where it jumps. */
 export interface DictationJump {
@@ -39,21 +40,7 @@ export function DictationJumper({ title, dictations, onJump }: DictationJumperPr
   const rootRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
 
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
+  useDismiss(open, rootRef, () => setOpen(false));
 
   return (
     <div ref={rootRef} className="relative min-w-0">

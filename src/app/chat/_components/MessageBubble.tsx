@@ -1,6 +1,6 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: MessageBubble, MessageBubbleProps, TONE_FOR_KIND,
- *   MessageKind, copy-transcript, cancelled-marker
+ *   MessageKind, copy-transcript, cancelled-marker, fix-a-word
  * WHAT:  Draws one ConversationMessage — one spoken segment — as a ChatBubble:
  *        the tone by its kind, a listening dot while live, a Copy button with a
  *        check while final, and a wordless marker when cancelled.
@@ -11,13 +11,17 @@
  *        this window never takes focus, so the web clipboard would refuse it.
  *        A segment's text is its exact slice of the dictation, leading space
  *        included (so Copy all can join them); it is trimmed for display and
- *        for copying one bubble.
+ *        for copying one bubble. Clicking a word or selecting a phrase of a
+ *        final bubble opens WordCorrection beneath it; the pick's offset is
+ *        moved past the trimmed leading space so it indexes message.text.
  * WHERE: The renderMessage slot of ChatThread in src/app/chat/Chat.tsx.
  */
 
+import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import type { ConversationMessage, MessageKind } from "@/lib/bindings";
-import { ChatBubble, ListeningIndicator, type ChatBubbleTone } from "@/components/global";
+import { ChatBubble, ListeningIndicator, type ChatBubbleTone, type TextPick } from "@/components/global";
+import { WordCorrection } from "./WordCorrection";
 
 const TONE_FOR_KIND: Readonly<Record<MessageKind, ChatBubbleTone>> = {
   TRANSCRIPT_LIVE: "live",
@@ -35,6 +39,7 @@ export interface MessageBubbleProps {
 
 export function MessageBubble({ message, copied, onCopy }: MessageBubbleProps) {
   const tone = TONE_FOR_KIND[message.kind];
+  const [pick, setPick] = useState<TextPick | null>(null);
 
   if (tone === "cancelled") return <ChatBubble tone="cancelled">Cancelled — nothing was kept</ChatBubble>;
 
@@ -48,9 +53,22 @@ export function MessageBubble({ message, copied, onCopy }: MessageBubbleProps) {
 
   const words = message.text.trim();
   const canCopy = words.length > 0;
+  const lead = message.text.length - message.text.trimStart().length;
   return (
     <ChatBubble
       tone={tone}
+      onPickText={tone === "final" ? setPick : undefined}
+      footer={
+        pick ? (
+          <WordCorrection
+            key={`${pick.start}:${pick.text}`}
+            message={message}
+            heard={pick.text}
+            at={lead + pick.start}
+            onClose={() => setPick(null)}
+          />
+        ) : null
+      }
       actions={
         canCopy ? (
           <button

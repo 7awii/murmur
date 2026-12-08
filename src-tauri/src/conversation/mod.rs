@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: conversation, ConversationFeed, observe, thread,
- *   conversation_owner
+ *   conversation_owner, correct_message
  * WHAT:  Barrel for the conversation owner: the feed that turns the live
  *        transcript stream into conversations, and the read side that returns
  *        a thread.
@@ -11,11 +11,14 @@
  *        session/live_transcript.rs, and read by ipc/commands/conversations.rs.
  */
 
+mod correct;
 mod feed;
 mod page;
 mod stack;
 mod thread;
 
+#[cfg(test)]
+mod correct_tests;
 #[cfg(test)]
 mod stack_tests;
 #[cfg(test)]
