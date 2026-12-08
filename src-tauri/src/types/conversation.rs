@@ -8,6 +8,15 @@
  *        meeting transcripts without a second model beside this one. A message
  *        names the session it came from instead of carrying a copy of what
  *        History stored — see conversation/feed.rs for the linking rule.
+ *
+ *        Look-ahead (not built): meeting connectors (Teams, Zoom, calendars)
+ *        will create Meeting conversations. Their origin goes on as an
+ *        additive `source: Option<ConversationSource>` (Local | CalendarEvent
+ *        { provider, external_id }) backed by nullable columns added in a new
+ *        migration, with a unique index on (provider, external_id) so a
+ *        connector finds-or-creates one conversation per event. Participants
+ *        go in their own table keyed by conversation_id. None of that changes
+ *        a field here, so no existing row or binding breaks.
  * WHERE: Built by conversation/ (feed and thread), persisted by
  *        services/conversations.rs and services/conversation_messages.rs,
  *        pushed as ConversationUpdated / MessageUpserted, read by
