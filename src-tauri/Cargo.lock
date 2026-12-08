@@ -2759,6 +2759,7 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "unicode-segmentation",
  "uuid",
  "whisper-rs",
  "window-vibrancy 0.8.0",

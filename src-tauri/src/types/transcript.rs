@@ -26,6 +26,21 @@ impl LanguageCode {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: primary_subtag, language_table_key
+     * WHAT:  The base language of the code, lower-cased: "en" for "en-US".
+     * WHY:   Per-language tables (spoken commands, session commands) are keyed
+     *        by the base language, so a regional tag must find the same row.
+     * WHERE: adapters/rules/spoken_commands.rs, session/voice_commands.rs.
+     */
+    pub fn primary(&self) -> String {
+        self.0
+            .split(['-', '_'])
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    }
 }
 
 impl std::fmt::Display for LanguageCode {

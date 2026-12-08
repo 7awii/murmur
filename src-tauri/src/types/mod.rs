@@ -1,7 +1,7 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: types, AudioChunk, SessionState, TranscriptSegment,
  *   EngineCapabilities, SettingValue, LatencyStage, DictionaryEntry, LiveTranscript,
- *   Conversation, ConversationMessage, EngineState
+ *   Conversation, ConversationMessage, EngineState, SessionCommand, LastDelivery
  * WHAT:  Barrel for every shared type in the backend.
  * WHY:   One import path, and one place to look before writing a new type. The
  *        rule that types live only here is what keeps a second, subtly
@@ -22,6 +22,7 @@ pub mod overlay;
 pub mod session;
 pub mod settings;
 pub mod transcript;
+pub mod voice_command;
 
 pub use audio::{AudioChunk, AudioLevel, CaptureMode, ChunkKind, DeviceInfo, TARGET_SAMPLE_RATE};
 pub use conversation::{
@@ -44,6 +45,7 @@ pub use metrics::{
 pub use overlay::{OverlayAnchor, OverlayKey, OverlayMaterial, OverlayPosition, ScreenArea};
 pub use session::{
     DeliveryKind, RecordingMode, SessionId, SessionOutcome, SessionState, SessionSummary,
+    TextInsertion,
 };
 pub use settings::{
     ChoiceSource, HotkeyBinding, KeyModifier, SettingChoice, SettingKind, SettingValue,
@@ -51,4 +53,7 @@ pub use settings::{
 pub use transcript::{
     LanguageCode, LanguageHint, LanguageVerdict, LiveTranscript, Transcript, TranscriptOutput,
     TranscriptSegment, ENGLISH_OUTPUT_LANGUAGE,
+};
+pub use voice_command::{
+    EraseDecision, EraseRefusal, LastDelivery, SessionCommand, ERASE_WINDOW,
 };

@@ -1,7 +1,8 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: setting_keys, DICTATION_HOTKEY, DICTATION_MODE,
  *   CAPTURE_MODE, CANCEL_COUNTDOWN_MS, TRANSCRIPTION_MODEL, LANGUAGE,
- *   AUTO_PASTE, RESTORE_CLIPBOARD, RETENTION_DAYS, LAUNCH_AT_LOGIN, OUTPUT_LANGUAGE
+ *   AUTO_PASTE, RESTORE_CLIPBOARD, RETENTION_DAYS, LAUNCH_AT_LOGIN, OUTPUT_LANGUAGE,
+ *   REVIEW_BEFORE_PASTE
  * WHAT:  Every setting key in the app, as a constant.
  * WHY:   These strings are database keys. A typo in one does not fail — it
  *        reads as an absent setting and silently falls back to the default,
@@ -34,6 +35,9 @@ pub const AUTO_PASTE: &str = "output.auto_paste";
 pub const RESTORE_CLIPBOARD: &str = "output.restore_clipboard";
 pub const PASTE_DELAY_MS: &str = "output.paste_delay_ms";
 pub const CLIPBOARD_RESTORE_DELAY_MS: &str = "output.clipboard_restore_delay_ms";
+/// Hold each dictation in the chat window for Insert / Copy / Discard
+/// instead of pasting it. Per-app through profiles like every setting.
+pub const REVIEW_BEFORE_PASTE: &str = "delivery.review_before_paste";
 
 // ── Enhancement ──────────────────────────────────────────────────────────
 pub const CAPITALISE_SENTENCES: &str = "enhance.capitalise_sentences";

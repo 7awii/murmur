@@ -1,8 +1,9 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: MacosInjector, deliver, can_inject, frontmost_app,
- *   IsSecureEventInputEnabled, post_paste, KEYCODE_V, PasteTiming
+ *   IsSecureEventInputEnabled, post_paste, post_key, erase, undo, KEYCODE_V,
+ *   PasteTiming
  * WHAT:  Puts finished text on the clipboard and, when allowed, pastes it into
- *        whatever had focus.
+ *        whatever had focus — and takes a paste back (Backspace × N, ⌘Z).
  * WHY:   Three separate silent failures live in this one gesture, and each has
  *        cost somebody a day:
  *
@@ -39,8 +40,10 @@ use crate::ports::injector::{FrontmostApp, InjectionOutcome, InjectionRequest, T
 use crate::ports::permissions::{OsPermission, PermissionProvider, PermissionState};
 use crate::types::DeliveryKind;
 
-/// macOS virtual keycode for `V`.
+/// macOS virtual keycodes (kVK_ANSI_V, kVK_ANSI_Z, kVK_Delete).
 const KEYCODE_V: u16 = 9;
+const KEYCODE_Z: u16 = 6;
+const KEYCODE_BACKSPACE: u16 = 51;
 
 /**
  * SOURCE OF TRUTH KEYWORDS: PasteTiming
@@ -101,40 +104,63 @@ impl<P: PermissionProvider> MacosInjector<P> {
     }
 
     /**
-     * WHAT:  Posts ⌘V as a synthetic key press.
-     * WHY:   `CGEventTapLocation::HID` is used rather than Session or
-     *        AnnotatedSession because it has the widest compatibility across
-     *        target applications. The flag is set on both events — see the
-     *        module WHY.
-     * WHERE: Called by `deliver` only after the secure-input check passes.
+     * SOURCE OF TRUTH KEYWORDS: post_key, synthetic_keystroke, CGEventPost
+     * WHAT:  Posts one key press (down then up) `times` times, with `flags`.
+     * WHY:   The single place a synthetic keystroke is built, so paste, erase
+     *        and undo share the two rules that cost a day each: the HID tap
+     *        location (widest compatibility across target apps, over Session or
+     *        AnnotatedSession), and the modifier set on BOTH the keydown and
+     *        the keyup — see the module WHY.
+     * WHERE: post_paste (⌘V), erase (Backspace × N), undo (⌘Z).
      */
+    fn post_key(keycode: u16, flags: CGEventFlags, times: usize) -> AppResult<()> {
+        let failed = || {
+            AppError::new(
+                ErrorCode::InjectionFailed,
+                "Murmur could not send the keystroke.",
+            )
+        };
+        let source =
+            CGEventSource::new(CGEventSourceStateID::HIDSystemState).map_err(|_| failed())?;
+        for _ in 0..times {
+            let key_down =
+                CGEvent::new_keyboard_event(source.clone(), keycode, true).map_err(|_| failed())?;
+            let key_up =
+                CGEvent::new_keyboard_event(source.clone(), keycode, false).map_err(|_| failed())?;
+            // BOTH events. See the module WHY.
+            key_down.set_flags(flags);
+            key_up.set_flags(flags);
+            key_down.post(CGEventTapLocation::HID);
+            key_up.post(CGEventTapLocation::HID);
+        }
+        Ok(())
+    }
+
+    /// ⌘V. Called by `deliver` only after the secure-input check passes.
     fn post_paste() -> AppResult<()> {
-        let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState).map_err(|_| {
-            AppError::new(
-                ErrorCode::InjectionFailed,
-                "Murmur could not send the paste. Your text is on the clipboard.",
-            )
-        })?;
+        Self::post_key(KEYCODE_V, CGEventFlags::CGEventFlagCommand, 1)
+    }
 
-        let key_down = CGEvent::new_keyboard_event(source.clone(), KEYCODE_V, true).map_err(|_| {
-            AppError::new(
-                ErrorCode::InjectionFailed,
-                "Murmur could not send the paste. Your text is on the clipboard.",
-            )
-        })?;
-        let key_up = CGEvent::new_keyboard_event(source, KEYCODE_V, false).map_err(|_| {
-            AppError::new(
-                ErrorCode::InjectionFailed,
-                "Murmur could not send the paste. Your text is on the clipboard.",
-            )
-        })?;
-
-        // BOTH events. See the module WHY.
-        key_down.set_flags(CGEventFlags::CGEventFlagCommand);
-        key_up.set_flags(CGEventFlags::CGEventFlagCommand);
-
-        key_down.post(CGEventTapLocation::HID);
-        key_up.post(CGEventTapLocation::HID);
+    /**
+     * SOURCE OF TRUTH KEYWORDS: keystrokes_allowed
+     * WHAT:  Ok when synthetic keystrokes will land; otherwise the reason.
+     * WHY:   erase and undo have no clipboard to fall back on, so the two silent
+     *        failures `deliver` degrades around become errors here. `check`, not
+     *        `ensure`: a paste has already happened, so the grant was asked for.
+     */
+    fn keystrokes_allowed(&self) -> AppResult<()> {
+        if secure_input_active() {
+            return Err(AppError::new(
+                ErrorCode::SecureInputActive,
+                "Nothing was deleted: another app is blocking keystrokes — a password field is focused somewhere.",
+            ));
+        }
+        if !self.permissions.check(OsPermission::Accessibility).is_granted() {
+            return Err(AppError::new(
+                ErrorCode::AccessibilityDenied,
+                "Nothing was deleted: Murmur needs Accessibility access to press keys for you.",
+            ));
+        }
         Ok(())
     }
 
@@ -291,6 +317,16 @@ impl<P: PermissionProvider> TextInjector for MacosInjector<P> {
             reason: None,
             clipboard_write_ms,
         })
+    }
+
+    fn erase(&self, count: usize) -> AppResult<()> {
+        self.keystrokes_allowed()?;
+        Self::post_key(KEYCODE_BACKSPACE, CGEventFlags::CGEventFlagNull, count)
+    }
+
+    fn undo(&self) -> AppResult<()> {
+        self.keystrokes_allowed()?;
+        Self::post_key(KEYCODE_Z, CGEventFlags::CGEventFlagCommand, 1)
     }
 }
 

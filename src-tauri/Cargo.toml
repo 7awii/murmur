@@ -59,6 +59,9 @@ earshot = "1.2.2"
 arboard = "3.6.1"
 sha2 = "0.11.0"
 hex = "0.4.3"
+# Grapheme clusters: "delete that" removes what one Backspace removes per
+# character. Already in the lockfile through tauri; no new code is pulled.
+unicode-segmentation = "1.13.3"
 tauri-plugin-global-shortcut = "2.3.2"
 tauri-plugin-autostart = "2.5.1"
 tauri-plugin-process = "2.3.1"

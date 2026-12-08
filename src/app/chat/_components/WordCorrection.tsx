@@ -29,6 +29,7 @@ import { BookPlus, Check, PencilLine, X } from "lucide-react";
 import { commands, type AppError, type ConversationMessage, type DictionaryWriteOutcome } from "@/lib/bindings";
 import { unwrapCommand, useDismiss } from "@/lib";
 import { ErrorSurface } from "@/components/global";
+import { CHAT_ACTION_CLASS } from "./action-class";
 
 /** The backend's limit for a dictionary term and a correction. */
 const MAX_TERM_LEN = 120;
@@ -41,8 +42,6 @@ const ADDED_LABEL: Readonly<Record<DictionaryWriteOutcome, string>> = {
 };
 
 const FIELD_CLASS = "hairline h-8 min-w-0 flex-1 rounded-input bg-sunken px-2 text-body text-text-primary";
-const ACTION_CLASS =
-  "hairline flex h-8 shrink-0 items-center gap-1 rounded-input bg-sunken px-3 text-body text-text-primary transition-colors hover:bg-sunken-strong disabled:text-text-tertiary disabled:hover:bg-sunken";
 
 function correctionSchema(heard: string) {
   return z.object({
@@ -137,11 +136,11 @@ export function WordCorrection({ message, heard, at, onClose }: WordCorrectionPr
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
-        <button type="submit" disabled={busy || added !== null} className={ACTION_CLASS}>
+        <button type="submit" disabled={busy || added !== null} className={CHAT_ACTION_CLASS}>
           {added ? <Check className="size-4 text-success" /> : <BookPlus className="size-4" />}
           {added ? ADDED_LABEL[added] : "Add to Dictionary"}
         </button>
-        <button type="button" disabled={busy || fixed} onClick={() => void fixMessage()} className={ACTION_CLASS}>
+        <button type="button" disabled={busy || fixed} onClick={() => void fixMessage()} className={CHAT_ACTION_CLASS}>
           {fixed ? <Check className="size-4 text-success" /> : <PencilLine className="size-4" />}
           {fixed ? "Message fixed" : "Also fix this message"}
         </button>

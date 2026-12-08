@@ -45,6 +45,8 @@ pub struct SessionSettings {
     pub discard_on_escape: bool,
     pub finalize_timeout_ms: u64,
     pub auto_paste: bool,
+    /// Hold the dictation as Pending in the chat instead of pasting it.
+    pub review_before_paste: bool,
     pub restore_clipboard: bool,
     /// Milliseconds. Per-app, which is why they live here and travel on the
     /// InjectionRequest rather than being held by the injector.
@@ -153,6 +155,7 @@ impl SessionSettings {
             finalize_timeout_ms: read_number(stored, keys::FINALIZE_TIMEOUT_MS).unwrap_or(8_000.0)
                 as u64,
             auto_paste: read_bool(stored, keys::AUTO_PASTE).unwrap_or(true),
+            review_before_paste: read_bool(stored, keys::REVIEW_BEFORE_PASTE).unwrap_or(false),
             restore_clipboard: read_bool(stored, keys::RESTORE_CLIPBOARD).unwrap_or(true),
             paste_delay_ms: read_number(stored, keys::PASTE_DELAY_MS).unwrap_or(40.0).max(0.0)
                 as u64,

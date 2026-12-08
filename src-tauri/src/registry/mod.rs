@@ -443,6 +443,13 @@ fn build_capabilities() -> Vec<Capability> {
                     ),
                     OsPermission::Accessibility,
                 ),
+                toggle(
+                    keys::REVIEW_BEFORE_PASTE,
+                    "Review before pasting",
+                    "Hold each dictation in the chat window and paste it only when you press Insert. Set it per app to review only where it matters.",
+                    SettingSection::Output,
+                    false,
+                ),
                 needs_permission(
                     toggle(
                         keys::RESTORE_CLIPBOARD,
@@ -494,8 +501,8 @@ fn build_capabilities() -> Vec<Capability> {
                 ),
                 toggle(
                     keys::SPOKEN_COMMANDS,
-                    "Spoken formatting",
-                    "Turn “new line”, “new paragraph”, “comma” and “period” into the thing you said.",
+                    "Voice commands",
+                    "Turn “new line”, “comma” and “full stop” (or “سطر جديد”, “فاصلة”, “نقطة”) into the thing you said, and say only “delete that” or “undo” (“امسح ذلك”, “تراجع”) to take back the last paste.",
                     SettingSection::Output,
                     true,
                 ),
@@ -853,6 +860,7 @@ mod tests {
             keys::FINALIZE_TIMEOUT_MS,
             keys::OUTPUT_LANGUAGE,
             keys::AUTO_PASTE,
+            keys::REVIEW_BEFORE_PASTE,
             keys::RESTORE_CLIPBOARD,
             keys::PASTE_DELAY_MS,
             keys::CLIPBOARD_RESTORE_DELAY_MS,

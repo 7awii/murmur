@@ -151,6 +151,12 @@ impl TextInjector for CapturingInjector {
             clipboard_write_ms: 0.5,
         })
     }
+    fn erase(&self, _count: usize) -> AppResult<()> {
+        Ok(())
+    }
+    fn undo(&self) -> AppResult<()> {
+        Ok(())
+    }
 }
 
 /// Records the states the pill would have been shown, in order.

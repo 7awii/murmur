@@ -67,6 +67,9 @@ pub enum ErrorCode {
     SecureInputActive,
     InjectionFailed,
     ClipboardUnavailable,
+    /// "Delete that" / "undo" was heard but the last paste may not be taken
+    /// back (none, too old, another app in front). The message says which.
+    VoiceCommandRefused,
 
     // ── Hotkeys ──────────────────────────────────────────────────────────
     HotkeyConflict,

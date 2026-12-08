@@ -411,8 +411,8 @@ impl SessionActor {
                 // Only capture-side failures reach here now; a delivered
                 // recording writes its own row from the delivery worker.
                 if let SessionState::Failed { code, message } = self.machine.state() {
-                    crate::session::delivery::persist_capture_failure(
-                        &self.ctx,
+                    crate::session::delivery_record::persist_capture_failure(
+                        &self.ctx.db,
                         &session_id,
                         &self.latency,
                         *code,
@@ -979,8 +979,8 @@ impl SessionActor {
             return;
         };
         tracing::warn!(session_id = %session_id, code = ?err.code, "a stopped recording could not be decoded");
-        crate::session::delivery::persist_capture_failure(
-            &self.ctx,
+        crate::session::delivery_record::persist_capture_failure(
+            &self.ctx.db,
             &session_id,
             &pending.latency,
             err.code,

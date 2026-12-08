@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: commands, session, history, settings, stats,
- *   dictionary, models, system, updates, conversations
+ *   dictionary, models, system, updates, conversations, review
  * WHAT:  Barrel for the IPC command handlers, one module per capability.
  * WHY:   Every function here is thin on purpose. If a handler starts checking
  *        permissions, validating input by hand, or mapping errors, that work
@@ -17,6 +17,7 @@ pub mod history;
 pub mod models;
 pub mod overlays;
 pub mod profiles;
+pub mod review;
 pub mod session;
 pub mod settings;
 pub mod stats;

@@ -42,7 +42,7 @@ use crate::db::Database;
 use crate::error::AppResult;
 use crate::ports::events::EventSink;
 use crate::services::conversation_messages::{self, StoredMessage, TextSpan};
-use crate::services::conversations;
+use crate::services::{conversations, sessions};
 use crate::telemetry::now_ms;
 use crate::types::{
     Conversation, ConversationId, ConversationKind, ConversationMessage, LiveTranscript,
@@ -127,6 +127,8 @@ impl ConversationFeed {
                 language: None,
                 // Strictly after the previous segment, so the stack sorts stably.
                 created_at: now_ms().max(after + 1),
+                delivery: None,
+                target_app: None,
             });
         for mut message in changed {
             if !message.text.is_empty() {
@@ -203,6 +205,10 @@ impl ConversationFeed {
         } else {
             stack.settle(&transcript.text)
         };
+        // Read once from the History row, as a thread read would (thread.rs).
+        let row = sessions::get_session(db, &transcript.session_id)?;
+        let delivery = row.as_ref().map(|row| row.delivery);
+        let target_app = row.and_then(|row| row.app_bundle_id);
         let mut kept = Vec::new();
         for (mut message, start, end) in spans {
             message.kind = MessageKind::TranscriptFinal;
@@ -212,6 +218,8 @@ impl ConversationFeed {
                 continue;
             }
             message.language = transcript.language.clone();
+            message.delivery = delivery;
+            message.target_app = target_app.clone();
             let span = TextSpan {
                 start: start as i64,
                 end: end as i64,
@@ -223,6 +231,8 @@ impl ConversationFeed {
             let mut whole = blank_message(conversation, transcript, MessageKind::TranscriptFinal);
             whole.text = transcript.text.clone();
             whole.language = transcript.language.clone();
+            whole.delivery = delivery;
+            whole.target_app = target_app;
             store(db, &whole, None)?;
             kept.push(whole);
         }
@@ -257,6 +267,8 @@ fn blank_message(
         session_id: Some(transcript.session_id.clone()),
         language: None,
         created_at: conversation.created_at,
+        delivery: None,
+        target_app: None,
     }
 }
 
