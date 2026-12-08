@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: AsrWorker, WorkItem, DecodeResult, spawn,
- *   submit, shutdown, QUEUE_DEPTH
+ *   submit, shutdown, QUEUE_DEPTH, MIN_LOCK_SPEECH_MS, language_lock
  * WHAT:  The dedicated inference thread. Chunks go in over a bounded queue,
  *        decoded segments come out over a channel.
  * WHY:   Two rules, and both are absolute:
@@ -38,6 +38,17 @@ use crate::types::{
  */
 const QUEUE_DEPTH: usize = 3;
 
+/**
+ * SOURCE OF TRUTH KEYWORDS: MIN_LOCK_SPEECH_MS, enough_speech_to_lock
+ * Voiced milliseconds a chunk must carry before its detected language may lock
+ * the recording. Whisper's detector is unreliable on a second or two of audio
+ * — a breath, one accented word — and a lock is for the whole recording, so a
+ * chunk below this decodes with its own guess and the next chunk detects again.
+ * Measured by the chunker's VAD (AudioChunk::speech_ms), so pauses do not
+ * count as evidence.
+ */
+const MIN_LOCK_SPEECH_MS: u64 = 3_000;
+
 enum WorkItem {
     Decode {
         chunk: AudioChunk,
@@ -74,6 +85,13 @@ pub struct DecodeResult {
     pub stage: LatencyStage,
     /// Set when the decode failed. The session continues on whatever succeeded.
     pub error: Option<String>,
+    /**
+     * The language this recording is locked to, once a decode settled it.
+     * WHY: this thread is the one owner of that decision (see
+     * recording_language_lock); the actor pins from this rather than
+     * re-deriving it from segments, so the two can never disagree.
+     */
+    pub language_lock: Option<LanguageCode>,
 }
 
 /**
@@ -151,15 +169,32 @@ impl AsrWorker {
                     let outcome = engine.transcribe(&chunk, &request);
                     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
 
+                    // Lock only on a settled verdict (decisive, and not from a
+                    // decode the hallucination guard rejected) over enough real
+                    // speech. Otherwise the next chunk detects again on its own
+                    // audio — see LanguageVerdict and MIN_LOCK_SPEECH_MS.
                     let already_locked = locked.as_ref().is_some_and(|(id, _)| *id == session_id);
                     if !already_locked {
-                        if let Ok(segments) = &outcome {
-                            if let Some(language) = segments.iter().find_map(|s| s.language.clone())
-                            {
+                        let settled = outcome.as_ref().ok().and_then(|segments| {
+                            segments
+                                .iter()
+                                .find(|s| s.language_settled)
+                                .and_then(|s| s.language.clone())
+                        });
+                        if let Some(language) = settled {
+                            let speech_ms = chunk.speech_ms;
+                            if speech_ms >= MIN_LOCK_SPEECH_MS {
+                                tracing::info!(%language, speech_ms, "language locked for this recording");
                                 locked = Some((session_id.clone(), language));
+                            } else {
+                                tracing::info!(%language, speech_ms, "too little speech to lock the language yet");
                             }
                         }
                     }
+                    let language_lock = locked
+                        .as_ref()
+                        .filter(|(id, _)| *id == session_id)
+                        .map(|(_, language)| language.clone());
 
                     let result = match outcome {
                         Ok(segments) => DecodeResult {
@@ -169,6 +204,7 @@ impl AsrWorker {
                             elapsed_ms,
                             stage,
                             error: None,
+                            language_lock,
                         },
                         Err(err) => {
                             tracing::warn!(error = %err, ?kind, "decode failed");
@@ -179,6 +215,7 @@ impl AsrWorker {
                                 elapsed_ms,
                                 stage,
                                 error: Some(err.message),
+                                language_lock,
                             }
                         }
                     };
@@ -356,6 +393,7 @@ mod tests {
                 start_ms: chunk.start_ms,
                 end_ms: chunk.end_ms,
                 language: None,
+                language_settled: false,
             }])
         }
     }
@@ -366,6 +404,7 @@ mod tests {
             start_ms,
             end_ms: start_ms + 1000,
             kind,
+            speech_ms: 8_000,
         }
     }
 
@@ -512,13 +551,13 @@ mod tests {
 
     /**
      * SOURCE OF TRUTH KEYWORDS: DetectingEngine
-     * WHAT:  An engine whose auto-detection answers from a script (Arabic,
-     *        then English), and which honours a pinned language.
+     * WHAT:  An engine whose auto-detection answers from a script of
+     *        (language, settled) verdicts, and which honours a pinned language.
      * WHY:   Stands in for whisper re-detecting per chunk on a bilingual
      *        speaker: each Auto decode may land on a different language.
      */
     struct DetectingEngine {
-        detections: parking_lot::Mutex<Vec<&'static str>>,
+        detections: parking_lot::Mutex<Vec<(&'static str, bool)>>,
     }
 
     impl TranscriptionEngine for DetectingEngine {
@@ -539,15 +578,19 @@ mod tests {
             chunk: &AudioChunk,
             request: &TranscribeRequest,
         ) -> AppResult<Vec<TranscriptSegment>> {
-            let language = match &request.language {
-                LanguageHint::Pinned { language } => language.clone(),
-                _ => LanguageCode(self.detections.lock().remove(0).to_string()),
+            let (language, settled) = match &request.language {
+                LanguageHint::Pinned { language } => (language.clone(), true),
+                _ => {
+                    let (code, settled) = self.detections.lock().remove(0);
+                    (LanguageCode(code.to_string()), settled)
+                }
             };
             Ok(vec![TranscriptSegment {
                 text: "words".into(),
                 start_ms: chunk.start_ms,
                 end_ms: chunk.end_ms,
                 language: Some(language),
+                language_settled: settled,
             }])
         }
     }
@@ -565,7 +608,7 @@ mod tests {
         let (tx, mut rx) = tokio::sync::mpsc::channel(8);
         let worker = AsrWorker::spawn(
             Arc::new(DetectingEngine {
-                detections: parking_lot::Mutex::new(vec!["ar", "en", "en"]),
+                detections: parking_lot::Mutex::new(vec![("ar", true), ("en", true), ("en", true)]),
             }),
             tx,
         )
@@ -598,5 +641,82 @@ mod tests {
         ));
         let next = rx.recv().await.expect("a result");
         assert_eq!(next.segments[0].language, Some(LanguageCode("en".into())));
+    }
+
+    /// Decodes `chunks` of one recording and returns each result's segment
+    /// language and the recording's lock after it.
+    async fn decode_recording(
+        detections: Vec<(&'static str, bool)>,
+        chunks: Vec<AudioChunk>,
+    ) -> Vec<(Option<LanguageCode>, Option<LanguageCode>)> {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let worker = AsrWorker::spawn(
+            Arc::new(DetectingEngine {
+                detections: parking_lot::Mutex::new(detections),
+            }),
+            tx,
+        )
+        .expect("spawn");
+        let recording = SessionId::new();
+        let count = chunks.len();
+        for chunk in chunks {
+            assert!(worker.submit(chunk, TranscribeRequest::default(), recording.clone()));
+        }
+        let mut out = Vec::new();
+        for _ in 0..count {
+            let result = rx.recv().await.expect("a result");
+            out.push((result.segments[0].language.clone(), result.language_lock));
+        }
+        out
+    }
+
+    fn code(code: &str) -> Option<LanguageCode> {
+        Some(LanguageCode(code.into()))
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: unsettled_detection_does_not_lock
+     * WHAT:  A close-call detection decodes its own chunk but does not lock the
+     *        recording; the next chunk detects again.
+     * WHY:   The reported bug: an English recording whose first chunk scored
+     *        Arabic by a hair was locked to "ar" and came back entirely in
+     *        Arabic. One unsure chunk must not decide the whole recording.
+     */
+    #[tokio::test]
+    async fn an_unsettled_detection_does_not_lock_the_recording() {
+        let results = decode_recording(
+            vec![("ar", false), ("en", true)],
+            vec![
+                chunk(0, ChunkKind::Interior),
+                chunk(8_000, ChunkKind::Interior),
+                chunk(16_000, ChunkKind::Tail),
+            ],
+        )
+        .await;
+        assert_eq!(
+            results,
+            vec![
+                (code("ar"), None),
+                (code("en"), code("en")),
+                (code("en"), code("en")),
+            ]
+        );
+    }
+
+    /**
+     * WHAT:  A decisive detection over too little speech does not lock.
+     * WHY:   Whisper's detector is a guess on a second of audio, and the lock
+     *        lasts the whole recording. See MIN_LOCK_SPEECH_MS.
+     */
+    #[tokio::test]
+    async fn a_detection_on_too_little_speech_does_not_lock_the_recording() {
+        let mut short = chunk(0, ChunkKind::Interior);
+        short.speech_ms = MIN_LOCK_SPEECH_MS - 1;
+        let results = decode_recording(
+            vec![("ar", true), ("en", true)],
+            vec![short, chunk(8_000, ChunkKind::Tail)],
+        )
+        .await;
+        assert_eq!(results, vec![(code("ar"), None), (code("en"), code("en"))]);
     }
 }

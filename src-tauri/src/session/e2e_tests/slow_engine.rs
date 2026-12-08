@@ -101,6 +101,7 @@ impl TranscriptionEngine for SlowEngine {
             start_ms: chunk.start_ms,
             end_ms: chunk.end_ms,
             language: None,
+            language_settled: false,
         }])
     }
 }

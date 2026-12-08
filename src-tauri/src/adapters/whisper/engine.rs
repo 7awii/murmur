@@ -21,7 +21,7 @@ use std::ffi::c_int;
 use std::path::PathBuf;
 
 use parking_lot::RwLock;
-use whisper_rs::{WhisperContext, WhisperContextParameters, WhisperState};
+use whisper_rs::{WhisperContext, WhisperContextParameters};
 
 use crate::error::{AppError, AppResult, ErrorAction, ErrorCode};
 use crate::ports::{TranscribeRequest, TranscriptionEngine};
@@ -35,7 +35,8 @@ use super::coreml::coreml_encoder_path;
 use super::hallucination::{
     collapse_phrase_loops, is_digital_silence, is_hallucination, is_repetition_loop, rms_dbfs,
 };
-use super::language::pick_among;
+use super::detection::detect_language;
+use super::language::all_languages;
 use super::params::{build_full_params, decode_thread_count, language_code, DecodeProfile};
 use super::prompt::{fit_prompt, PROMPT_TOKEN_BUDGET, TOKENIZE_CAPACITY};
 use super::state_pool::StatePool;
@@ -142,31 +143,6 @@ impl WhisperEngine {
                 .ok()
                 .map(|tokens| tokens.len())
         })
-    }
-
-    /**
-     * SOURCE OF TRUTH KEYWORDS: detect_among
-     * WHAT:  Runs whisper's language detector on this audio and returns the
-     *        likeliest of `languages`, or None to fall back to plain auto.
-     * WHERE: transcribe, for LanguageHint::AutoAmong. See language.rs.
-     */
-    fn detect_among(
-        &self,
-        state: &mut WhisperState,
-        samples: &[f32],
-        languages: &[LanguageCode],
-    ) -> Option<LanguageCode> {
-        let threads = usize::try_from(self.n_threads).unwrap_or(1).max(1);
-        let scored = state
-            .pcm_to_mel(samples, threads)
-            .and_then(|()| state.lang_detect(0, threads));
-        match scored {
-            Ok((_, probabilities)) => pick_among(&probabilities, languages),
-            Err(err) => {
-                tracing::warn!(?err, "language detection failed; letting whisper detect");
-                None
-            }
-        }
     }
 
     /**
@@ -368,26 +344,41 @@ impl TranscriptionEngine for WhisperEngine {
         let mut lease = model.states.acquire(&model.context)?;
         let state = lease.get()?;
 
-        // "My languages": detect, but answer only within the user's set, then
-        // decode pinned to the winner. See language.rs for why this costs no
-        // more than plain auto-detection.
-        let chosen = match &request.language {
-            LanguageHint::AutoAmong { languages } if languages.len() > 1 => {
-                self.detect_among(state, &chunk.samples, languages)
-            }
+        let profile = DecodeProfile::for_chunk(
+            chunk,
+            self.coreml_in_use(),
+            crate::types::is_slow_hardware(*self.measured_factor.read()),
+        );
+
+        // Detect here, never inside `full()`: whisper.cpp's own detection runs
+        // over the previous decode's encoder context (see detection.rs). "My
+        // languages" restricts the answer to the user's set, listed most-used
+        // first so a close call falls to the language they usually speak.
+        let candidates = match &request.language {
+            LanguageHint::AutoAmong { languages } if languages.len() > 1 => Some(languages.clone()),
+            LanguageHint::Auto if model.context.is_multilingual() => Some(all_languages()),
             _ => None,
         };
-        let language = chosen
+        let verdict = candidates.and_then(|candidates| {
+            detect_language(state, &chunk.samples, profile, &candidates, self.n_threads)
+        });
+        if let Some(verdict) = &verdict {
+            tracing::info!(
+                language = %verdict.language,
+                share = verdict.share,
+                margin = verdict.margin,
+                settled = verdict.settled,
+                audio_ms = chunk.end_ms.saturating_sub(chunk.start_ms),
+                "language detected"
+            );
+        }
+        let language = verdict
             .as_ref()
-            .map(LanguageCode::as_str)
+            .map(|verdict| verdict.language.as_str())
             .or_else(|| language_code(&request.language));
 
         let params = build_full_params(
-            DecodeProfile::for_chunk(
-                chunk,
-                self.coreml_in_use(),
-                crate::types::is_slow_hardware(*self.measured_factor.read()),
-            ),
+            profile,
             chunk.samples.len(),
             language,
             prompt.as_deref(),
@@ -420,6 +411,10 @@ impl TranscriptionEngine for WhisperEngine {
         // entries. See hallucination.rs::LIKELY_SILENCE_RMS_DBFS.
         let level_dbfs = rms_dbfs(&chunk.samples);
 
+        // Any guard firing means this decode is suspect, so its language must
+        // not lock the recording — an invented "وشكرا لكم على المشاهدة" is the
+        // signature of a wrong pin, not evidence for one.
+        let mut rejected = false;
         let mut segments = Vec::new();
         for segment in state.as_iter() {
             // Lossy rather than strict: whisper can split a multi-byte
@@ -441,12 +436,14 @@ impl TranscriptionEngine for WhisperEngine {
                 level_dbfs,
             ) {
                 tracing::debug!(%text, no_speech, level_dbfs, "segment dropped as hallucination");
+                rejected = true;
                 continue;
             }
 
             let text = match collapse_phrase_loops(&text) {
                 Some(collapsed) => {
                     tracing::debug!(%collapsed, "collapsed a phrase repeated inside a segment");
+                    rejected = true;
                     collapsed
                 }
                 None => text,
@@ -457,6 +454,7 @@ impl TranscriptionEngine for WhisperEngine {
                 .map(|kept: &TranscriptSegment| kept.text.as_str());
             if is_repetition_loop(previous, &text) {
                 tracing::debug!(%text, "segment dropped as a decoder repetition loop");
+                rejected = true;
                 continue;
             }
 
@@ -468,7 +466,15 @@ impl TranscriptionEngine for WhisperEngine {
                 start_ms: absolute_ms(chunk, segment.start_timestamp()),
                 end_ms: absolute_ms(chunk, segment.end_timestamp()),
                 language: detected.clone(),
+                language_settled: false,
             });
+        }
+
+        // A judged detection settles only when decisive; a language that was
+        // given (or a model that cannot detect) keeps the old lock-on-first.
+        let settled = verdict.as_ref().is_none_or(|verdict| verdict.settled) && !rejected;
+        for segment in &mut segments {
+            segment.language_settled = settled;
         }
 
         Ok(segments)
@@ -502,6 +508,7 @@ mod tests {
             start_ms: 0,
             end_ms: seconds * 1000,
             kind: ChunkKind::Tail,
+            speech_ms: 0,
         }
     }
 

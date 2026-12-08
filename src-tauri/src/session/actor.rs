@@ -111,8 +111,8 @@ pub struct SessionActor {
     finalize_started: Option<Instant>,
 
     /**
-     * The language detected on the first chunk, pinned for the rest of the
-     * session. This is the single largest latency lever in the app: with
+     * The language the ASR worker locked this recording to, pinned for the
+     * rest of the session. This is the single largest latency lever in the app: with
      * `Auto`, whisper.cpp runs its detection encoder pass BEFORE assigning the
      * reduced audio_ctx, so it reuses the previous call's full 1500 context and
      * the tail decode goes from ~54ms to ~333ms — missing the budget on its own.
@@ -564,14 +564,16 @@ impl SessionActor {
             *count = count.saturating_sub(1);
         }
 
-        // Pin the language from the first chunk that identified one — see the
-        // field comment. Only for the recording still being captured: a pending
-        // delivery has already had its language moved across with it, and
-        // pinning from a finished recording would set the NEXT one's language
-        // from the last one's speech.
+        // Pin the language once the ASR worker has locked it — see the field
+        // comment. The worker owns that decision (a settled verdict over enough
+        // speech); taking the first segment's language here instead is what
+        // locked an English recording to a coin-flip "ar". Only for the
+        // recording still being captured: a pending delivery has already had
+        // its language moved across with it, and pinning from a finished
+        // recording would set the NEXT one's language from the last one's speech.
         if self.detected_language.is_none() && Some(&decode.session_id) == self.machine.session_id()
         {
-            if let Some(language) = decode.segments.iter().find_map(|s| s.language.clone()) {
+            if let Some(language) = decode.language_lock.clone() {
                 tracing::debug!(language = %language, "pinning language for this session");
                 self.detected_language = Some(language);
             }

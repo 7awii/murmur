@@ -80,12 +80,19 @@ use super::blocklist::{blocklist_for, DropRule};
  *        stable — "Thank you.", "thank you!", " Thank you " are the same
  *        artifact. Matching on raw text would catch one spelling and miss the
  *        rest, which is how a blocklist ends up looking like it works.
+ *        Arabic diacritics (tanween, harakat, shadda) and the tatweel are
+ *        dropped too: whisper adds them inconsistently ("شكراً" / "شكرا"), and
+ *        Rust counts them as alphabetic, so they would otherwise survive and
+ *        make every Arabic entry spelling-dependent.
  * WHERE: Used on both sides of every comparison in is_hallucination.
  */
 pub fn normalise_for_match(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut pending_space = false;
     for ch in text.chars().flat_map(char::to_lowercase) {
+        if is_arabic_mark(ch) {
+            continue;
+        }
         if ch.is_whitespace() {
             pending_space = !out.is_empty();
         } else if ch.is_alphanumeric() {
@@ -98,6 +105,11 @@ pub fn normalise_for_match(text: &str) -> String {
         // Punctuation and symbols are dropped without breaking the word.
     }
     out
+}
+
+/// Arabic combining marks and the tatweel: spelling noise, never a letter.
+fn is_arabic_mark(ch: char) -> bool {
+    matches!(ch, '\u{0610}'..='\u{061A}' | '\u{0640}' | '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{06D6}'..='\u{06ED}')
 }
 
 /**
@@ -348,6 +360,40 @@ mod tests {
         assert!(is_hallucination("ご視聴ありがとうございました", Some("ja"), 0.0, SPEAKING));
         assert!(is_hallucination("Gracias por ver el video.", Some("es"), 0.0, SPEAKING));
         assert!(is_hallucination("感谢观看", Some("zh"), 0.0, SPEAKING));
+    }
+
+    /// The sign-offs whisper appended to English speech forced to "ar", as it
+    /// actually spells them: tanween, a leading "و", trailing punctuation.
+    #[test]
+    fn arabic_subtitle_sign_offs_are_dropped() {
+        for invented in [
+            "وشكرا لكم على المشاهدة.",
+            "شكراً لكم على المشاهدة",
+            "شكرا على المشاهدة!",
+            "اشتركوا في القناة",
+            "لا تنسوا الاشتراك في القناة",
+            "ترجمة نانسي قنقر",
+        ] {
+            assert!(
+                is_hallucination(invented, Some("ar"), 0.0, SPEAKING),
+                "{invented} should be dropped"
+            );
+        }
+    }
+
+    /// Short Arabic phrases a person genuinely says alone survive speech, and
+    /// a sign-off inside a real sentence is never touched.
+    #[test]
+    fn arabic_speech_is_left_alone() {
+        assert!(!is_hallucination("شكرا جزيلا", Some("ar"), 0.0, SPEAKING));
+        assert!(is_hallucination("شكرا جزيلا", Some("ar"), 0.0, NEAR_SILENT));
+        assert!(!is_hallucination("ترجمة", Some("ar"), 0.0, SPEAKING));
+        assert!(!is_hallucination(
+            "أرسلت الملف وشكرا لكم على المشاهدة أمس",
+            Some("ar"),
+            0.0,
+            SPEAKING
+        ));
     }
 }
 

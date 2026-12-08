@@ -299,7 +299,7 @@ pub fn build_full_params<'a>(
 /**
  * WHAT:  The whisper language code for a hint, or None to auto-detect.
  * WHY:   A set of one is a pin, not a detection. A larger set is resolved by
- *        the engine with language::pick_among before this is consulted.
+ *        the engine with detection::detect_language before this is consulted.
  * WHERE: Called by engine.rs before build_full_params, so the borrowed code
  *        outlives the params.
  */
@@ -346,6 +346,7 @@ mod tests {
             start_ms: 0,
             end_ms: 1000,
             kind: crate::types::ChunkKind::Tail,
+            speech_ms: 0,
         };
         assert_eq!(
             DecodeProfile::for_chunk(&tail, false, false),
@@ -389,6 +390,7 @@ mod tests {
             start_ms: 0,
             end_ms: 4_000,
             kind: crate::types::ChunkKind::Interior,
+            speech_ms: 0,
         };
         assert_eq!(
             DecodeProfile::for_chunk(&interior, false, false),

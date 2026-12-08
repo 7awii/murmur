@@ -39,6 +39,7 @@ pub struct Assembler {
     /// (start_ms, text), kept sorted by start_ms.
     parts: Vec<(u64, String)>,
     language: Option<String>,
+    language_settled: bool,
 }
 
 impl Assembler {
@@ -54,11 +55,16 @@ impl Assembler {
                 continue;
             }
 
-            // First language wins: auto-detect runs on the first window, and a
-            // later chunk changing its mind mid-session is noise, not signal.
-            if self.language.is_none() {
-                if let Some(language) = &segment.language {
+            // First SETTLED language wins; an unsettled guess only holds the
+            // place until one arrives. A later chunk changing its mind after a
+            // settled verdict is noise, but an early close call is exactly what
+            // the next chunk re-detects to correct — and this value is stored
+            // as the recording's language, which ranks the user's languages for
+            // the next detection's tie-break.
+            if let Some(language) = &segment.language {
+                if self.language.is_none() || (segment.language_settled && !self.language_settled) {
                     self.language = Some(language.as_str().to_string());
+                    self.language_settled = segment.language_settled;
                 }
             }
 
@@ -89,6 +95,7 @@ impl Assembler {
     pub fn clear(&mut self) {
         self.parts.clear();
         self.language = None;
+        self.language_settled = false;
     }
 }
 
@@ -156,6 +163,7 @@ mod tests {
             start_ms,
             end_ms,
             language: Some(LanguageCode("en".into())),
+            language_settled: true,
         }
     }
 
@@ -244,6 +252,24 @@ mod tests {
             Some("en"),
             "a later chunk changing its mind is noise, not signal"
         );
+    }
+
+    /// An early close call ("ar" on accented English) must not become the
+    /// recording's language once a later chunk settles it.
+    #[test]
+    fn a_settled_language_replaces_an_unsettled_guess() {
+        let mut assembler = Assembler::new();
+        let mut guess = segment("كلمات", 0, 1000);
+        guess.language = Some(LanguageCode("ar".into()));
+        guess.language_settled = false;
+        assembler.push_segments(&[guess]);
+        assembler.push_segments(&[segment("hello", 1000, 2000)]);
+
+        let mut later = segment("bonjour", 2000, 3000);
+        later.language = Some(LanguageCode("fr".into()));
+        assembler.push_segments(&[later]);
+
+        assert_eq!(assembler.language(), Some("en"));
     }
 
     #[test]

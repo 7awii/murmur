@@ -80,6 +80,36 @@ pub struct TranscriptSegment {
     #[specta(type = TsNumber)]
     pub end_ms: u64,
     pub language: Option<LanguageCode>,
+    /// True when `language` is certain enough to pin the rest of the recording
+    /// to: it was given (pinned), or a detection was decisive and its decode
+    /// was not rejected as a hallucination. See LanguageVerdict.
+    #[serde(default)]
+    pub language_settled: bool,
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: LanguageVerdict, language_settled,
+ *   detection_confidence, language_share, language_margin
+ * WHAT:  The language a detection pass chose for one chunk, its share of the
+ *        probability among the candidates, its lead over the runner-up, and
+ *        whether that is decisive enough to lock the recording to.
+ * WHY:   Choosing and locking are different decisions. A chunk must always be
+ *        decoded in SOME language, but locking a whole recording on a close
+ *        call is what turned an accented English dictation into Arabic: the
+ *        decoder, told "ar", renders English speech as Arabic text. Carrying
+ *        `settled` separately lets an unsure chunk decode with its best guess
+ *        while the next chunk re-detects on more audio.
+ * WHERE: Produced by adapters/whisper/language.rs::judge_among; folded into
+ *        TranscriptSegment::language_settled by adapters/whisper/engine.rs.
+ */
+#[derive(Debug, Clone, PartialEq)]
+pub struct LanguageVerdict {
+    pub language: LanguageCode,
+    /// Probability of `language` renormalised over the candidates only.
+    pub share: f32,
+    /// `share` minus the runner-up's share; 1.0 with a single candidate.
+    pub margin: f32,
+    pub settled: bool,
 }
 
 /**
