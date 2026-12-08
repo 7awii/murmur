@@ -50,6 +50,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::history::clear_history,
             commands::history::purge_history,
             commands::history::export_history,
+            // Conversations
+            commands::conversations::list_conversations,
+            commands::conversations::get_conversation,
             commands::files::save_text_file,
             // Settings and the registry mirror
             commands::settings::get_settings,
@@ -89,6 +92,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             events::SessionStateChanged,
             events::TranscriptDelivered,
             events::TranscriptUpdated,
+            events::ConversationUpdated,
+            events::MessageUpserted,
             events::PermissionsChanged,
             events::AudioLevelChanged,
             events::ModelDownloadProgress,

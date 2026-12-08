@@ -1,7 +1,7 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: SessionStateChanged, AudioLevelChanged,
  *   ModelDownloadProgress, OnboardingProgress, emit_state, TypedEvent,
- *   TranscriptUpdated
+ *   TranscriptUpdated, ConversationUpdated, MessageUpserted
  * WHAT:  Every event Rust pushes to the frontend, as typed structs.
  * WHY:   Rust owns domain state and PUSHES it. The frontend never polls and
  *        never keeps a second copy — so the pill cannot show a state the
@@ -19,7 +19,8 @@ use tauri_specta::Event;
 
 use crate::ipc::commands::system::PermissionReport;
 use crate::types::{
-    AudioLevel, DeliveryKind, DownloadProgress, LiveTranscript, ModelId, ModelState, SessionState,
+    AudioLevel, Conversation, ConversationMessage, DeliveryKind, DownloadProgress, LiveTranscript,
+    ModelId, ModelState, SessionState,
 };
 
 /// The pill's entire input. Emitted on every transition.
@@ -66,6 +67,35 @@ pub struct TranscriptDelivered {
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct TranscriptUpdated {
     pub transcript: LiveTranscript,
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: ConversationUpdated
+ * WHAT:  A conversation was created, or its updated_at moved because a message
+ *        was persisted in it.
+ * WHY:   Wraps the domain type, like TranscriptUpdated, so the fields have one
+ *        owner in types/conversation.rs. A conversation list redraws from this
+ *        instead of re-fetching.
+ * WHERE: Emitted by adapters/events.rs for conversation/feed.rs; consumed by
+ *        src/lib/use-conversations.ts.
+ */
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+pub struct ConversationUpdated {
+    pub conversation: Conversation,
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: MessageUpserted
+ * WHAT:  A message was added to a conversation or replaced in place.
+ * WHY:   Upsert, not append: a live message is re-sent with the same id after
+ *        every decode and once more when it becomes final or cancelled, so a
+ *        view replaces by id and never holds two bubbles for one recording.
+ * WHERE: Emitted by adapters/events.rs for conversation/feed.rs; consumed by
+ *        src/lib/use-conversations.ts.
+ */
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+pub struct MessageUpserted {
+    pub message: ConversationMessage,
 }
 
 /**

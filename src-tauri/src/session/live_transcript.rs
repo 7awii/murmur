@@ -1,7 +1,7 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: live_transcript, LiveText, publish_progress,
  *   publish_final, publish_discarded, render_text, enhance_context,
- *   resolve_language
+ *   resolve_language, emit, ConversationFeed
  * WHAT:  The one owner of a session's live text: turns an assembler into
  *        committed text and pushes it through the EventSink as a
  *        types::LiveTranscript — after every decode, and once more at the end.
@@ -27,9 +27,11 @@
  *        module must not import upward (layering.rs). The boundary builds the
  *        view with SessionContext::live_text.
  * WHERE: Called by session/actor.rs (handle_decode, destroy, capture failures)
- *        and session/delivery.rs (deliver). Emits via ports::events::EventSink.
+ *        and session/delivery.rs (deliver). Emits via ports::events::EventSink
+ *        and hands every event to conversation::ConversationFeed.
  */
 
+use crate::conversation::ConversationFeed;
 use crate::db::Database;
 use crate::pipeline::assembler::Assembler;
 use crate::ports::enhancer::{EnhanceContext, TextEnhancer};
@@ -53,13 +55,15 @@ pub fn resolve_language(
 /**
  * SOURCE OF TRUTH KEYWORDS: LiveText
  * WHAT:  A borrowed view of what turning text into live text needs: the
- *        database (for the dictionary), the enhancer and the event sink.
+ *        database (for the dictionary), the enhancer, the event sink and the
+ *        conversation feed that subscribes to this stream.
  * WHERE: Built by SessionContext::live_text in ipc/context.rs.
  */
 pub struct LiveText<'a> {
     pub db: &'a Database,
     pub enhancer: &'a dyn TextEnhancer,
     pub events: &'a dyn EventSink,
+    pub conversations: &'a ConversationFeed,
 }
 
 impl LiveText<'_> {
@@ -137,7 +141,7 @@ impl LiveText<'_> {
 
         let language = resolve_language(assembler, detected);
         let text = self.render_text(&assembler.finish(), settings, language.clone());
-        self.events.transcript_updated(&LiveTranscript {
+        self.emit(&LiveTranscript {
             session_id: session_id.clone(),
             text,
             latest_segment: Some(latest),
@@ -153,13 +157,25 @@ impl LiveText<'_> {
         text: String,
         language: Option<LanguageCode>,
     ) {
-        self.events.transcript_updated(&LiveTranscript {
+        self.emit(&LiveTranscript {
             session_id: session_id.clone(),
             text,
             latest_segment: None,
             language,
             is_final: true,
         });
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: emit
+     * WHAT:  The one exit for a LiveTranscript: the window event, then the
+     *        conversation feed.
+     * WHY:   One exit so no publish path can reach the window and skip the
+     *        conversation, or the reverse.
+     */
+    fn emit(&self, transcript: &LiveTranscript) {
+        self.events.transcript_updated(transcript);
+        self.conversations.observe(self.db, self.events, transcript);
     }
 
     /// The session ended without delivering: cancelled, failed or silent. See

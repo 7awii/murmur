@@ -159,6 +159,8 @@ struct RecordingEventSink {
     pill_visible: Mutex<Vec<bool>>,
     /// Every live-transcript event, in emission order.
     transcripts: Mutex<Vec<LiveTranscript>>,
+    /// Every conversation message upsert, in emission order.
+    messages: Mutex<Vec<crate::types::ConversationMessage>>,
 }
 
 impl EventSink for RecordingEventSink {
@@ -168,6 +170,12 @@ impl EventSink for RecordingEventSink {
 
     fn transcript_updated(&self, transcript: &LiveTranscript) {
         self.transcripts.lock().push(transcript.clone());
+    }
+
+    fn conversation_updated(&self, _conversation: &crate::types::Conversation) {}
+
+    fn message_upserted(&self, message: &crate::types::ConversationMessage) {
+        self.messages.lock().push(message.clone());
     }
 
     fn session_state_changed(&self, state: &SessionState) {
@@ -405,6 +413,9 @@ mod slow_engine;
 
 /// The live-transcript event stream, driven by the scripted slow engine.
 mod live_transcript;
+
+/// The conversation feed behind the real actor: final link and cancel marker.
+mod conversation;
 
 #[cfg(test)]
 mod tests {
