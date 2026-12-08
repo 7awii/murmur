@@ -13,11 +13,11 @@
 use tauri::State;
 
 use crate::error::AppError;
-use crate::ipc::context::AppState;
+use crate::ipc::context::{AppState, CommandContext};
 use crate::ipc::factory::{execute, CommandSpec, Validate};
 use crate::ports::models::ModelStatus;
 use crate::registry::CapabilityKey;
-use crate::types::{ModelId, ModelState};
+use crate::types::{recommended_model_id, ModelId, ModelState};
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct ModelReport {
@@ -25,16 +25,16 @@ pub struct ModelReport {
     pub state: ModelState,
     /// Absolute path, present only once the file is hash-verified.
     pub path: Option<String>,
-    /// The model to suggest on THIS machine. See ModelDescriptor::is_recommended.
+    /// The model to suggest on THIS machine. See types::recommended_model_id.
     pub recommended: bool,
     /// The model the engine is running right now. See AppState::active_model.
     pub active: bool,
 }
 
 impl ModelReport {
-    fn new(status: ModelStatus, slow_hardware: bool, active_model: &ModelId) -> Self {
+    fn new(status: ModelStatus, recommended: Option<&ModelId>, active_model: &ModelId) -> Self {
         Self {
-            recommended: status.descriptor.is_recommended(slow_hardware),
+            recommended: recommended == Some(&status.descriptor.id),
             active: status.descriptor.id == *active_model,
             descriptor: status.descriptor,
             state: status.state,
@@ -43,20 +43,37 @@ impl ModelReport {
     }
 }
 
+/**
+ * SOURCE OF TRUTH KEYWORDS: recommendation, ModelReport_recommended
+ * WHAT:  The model to suggest, from every listed model and the engine's
+ *        measured speed on the model loaded now.
+ * WHY:   Decided once per call over the whole list — the rule picks one model
+ *        among all of them — rather than per row. The rule itself lives in
+ *        types::recommended_model_id.
+ * WHERE: list_models and get_model_status.
+ */
+fn recommendation(ctx: &CommandContext, statuses: &[ModelStatus]) -> Option<ModelId> {
+    let capabilities = ctx.ports().engine.capabilities();
+    let descriptors: Vec<_> = statuses.iter().map(|s| s.descriptor.clone()).collect();
+    recommended_model_id(
+        &descriptors,
+        &ctx.state.active_model,
+        capabilities.realtime_factor,
+        capabilities.slow_hardware,
+    )
+}
+
 const LIST: CommandSpec = CommandSpec::new("list_models", CapabilityKey::Models);
 
 #[tauri::command]
 #[specta::specta]
 pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelReport>, AppError> {
     execute(&state, LIST, (), |ctx, ()| async move {
-        let slow_hardware = ctx.ports().engine.capabilities().slow_hardware;
-        Ok(ctx
-            .ports()
-            .models
-            .list()
-            .await?
+        let statuses = ctx.ports().models.list().await?;
+        let recommended = recommendation(&ctx, &statuses);
+        Ok(statuses
             .into_iter()
-            .map(|status| ModelReport::new(status, slow_hardware, &ctx.state.active_model))
+            .map(|status| ModelReport::new(status, recommended.as_ref(), &ctx.state.active_model))
             .collect())
     })
     .await
@@ -85,11 +102,12 @@ pub async fn get_model_status(
     input: ModelIdInput,
 ) -> Result<ModelReport, AppError> {
     execute(&state, STATUS, input, |ctx, input| async move {
-        let slow_hardware = ctx.ports().engine.capabilities().slow_hardware;
+        // The recommendation compares every model, so it needs the whole list.
+        let recommended = recommendation(&ctx, &ctx.ports().models.list().await?);
         let status = ctx.ports().models.status(&input.model_id).await?;
         Ok(ModelReport::new(
             status,
-            slow_hardware,
+            recommended.as_ref(),
             &ctx.state.active_model,
         ))
     })

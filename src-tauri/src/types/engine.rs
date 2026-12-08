@@ -117,7 +117,7 @@ impl EngineCapabilities {
 
 /**
  * SOURCE OF TRUTH KEYWORDS: COMFORTABLE_REALTIME_FACTOR, is_slow_hardware,
- *   slow_hardware, intel_mac, recommend_small_model
+ *   slow_hardware, intel_mac, recommended_model_id
  * WHAT:  Whether this machine is too slow for the default model, from its CPU
  *        architecture and the realtime factor measured at engine prepare.
  * WHY:   Below ~1.5x realtime, a dictation's words arrive noticeably after the
@@ -161,26 +161,63 @@ pub struct ModelDescriptor {
     /// The model installed unless the user chooses otherwise, on THIS machine's
     /// architecture. See adapters/http_models/catalog.rs DEFAULT_MODEL_ID.
     pub is_default: bool,
-    /// Light enough to stay responsive where `is_slow_hardware` is true.
-    pub suits_slow_hardware: bool,
+    /// Decode work relative to the lightest model (1.0). Divides the measured
+    /// realtime factor of the loaded model into every other model's expected
+    /// speed. See `recommended_model_id`.
+    pub relative_cost: f32,
+    /// Higher is more accurate; the recommendation prefers it among the
+    /// models expected to keep up.
+    pub accuracy_rank: u8,
 }
 
 impl ModelDescriptor {
-    /**
-     * SOURCE OF TRUTH KEYWORDS: is_recommended, model_recommendation
-     * WHAT:  Whether to suggest this model on a machine of the given speed.
-     * WHY:   On slow hardware the light model, whatever the default; otherwise
-     *        the default. A suggestion only: it never changes the setting, so
-     *        an explicit choice of the large model on an Intel Mac stands.
-     * WHERE: ModelReport, rendered as a badge by the model manager.
-     */
-    pub fn is_recommended(&self, slow_hardware: bool) -> bool {
-        if slow_hardware {
-            self.suits_slow_hardware
-        } else {
-            self.is_default
-        }
+    /// This model's expected realtime factor, scaled from one measured on a
+    /// model of `measured_cost`. None when either cost is not positive.
+    fn expected_realtime_factor(&self, measured_factor: f32, measured_cost: f32) -> Option<f32> {
+        (self.relative_cost > 0.0 && measured_cost > 0.0)
+            .then(|| measured_factor * measured_cost / self.relative_cost)
     }
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: recommended_model_id, is_recommended,
+ *   model_recommendation, relative_cost, accuracy_rank, expected_realtime_factor
+ * WHAT:  The one model to suggest on THIS machine, from the offered models, the
+ *        model loaded now, its measured realtime factor and `slow_hardware`.
+ * WHY:   On fast hardware, the default (Large on Apple Silicon) — unchanged.
+ *        On slow hardware, the most accurate model whose expected factor —
+ *        the measured one scaled by the catalog's relative costs — still
+ *        reaches COMFORTABLE_REALTIME_FACTOR, so a faster Intel Mac is offered
+ *        Medium instead of always Small. Without a measurement (or if nothing
+ *        is expected to keep up) it is the lightest model: a guess must err
+ *        toward a dictation that arrives on time. All of it reads catalog data,
+ *        never model names. A suggestion only: the setting is never changed.
+ * WHERE: ipc/commands/models.rs, once per list, into ModelReport::recommended;
+ *        rendered as a badge and the slow-Mac notice by the model manager.
+ */
+pub fn recommended_model_id(
+    models: &[ModelDescriptor],
+    active: &ModelId,
+    realtime_factor: f32,
+    slow_hardware: bool,
+) -> Option<ModelId> {
+    if !slow_hardware {
+        return models.iter().find(|m| m.is_default).map(|m| m.id.clone());
+    }
+    let measured = realtime_factor.is_finite() && realtime_factor > 0.0;
+    let active_cost = models.iter().find(|m| m.id == *active).map(|m| m.relative_cost);
+    let keeps_up = models
+        .iter()
+        .filter(|m| {
+            measured
+                && active_cost
+                    .and_then(|cost| m.expected_realtime_factor(realtime_factor, cost))
+                    .is_some_and(|factor| factor >= COMFORTABLE_REALTIME_FACTOR)
+        })
+        .max_by_key(|m| m.accuracy_rank);
+    keeps_up
+        .or_else(|| models.iter().min_by(|a, b| a.relative_cost.total_cmp(&b.relative_cost)))
+        .map(|m| m.id.clone())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -247,25 +284,67 @@ mod tests {
         assert_eq!(is_slow_hardware(0.0), cfg!(target_arch = "x86_64"));
     }
 
-    fn descriptor(is_default: bool, suits_slow_hardware: bool) -> ModelDescriptor {
+    /// The three-model catalog's shape, named by what the rule reads.
+    fn model(id: &str, is_default: bool, relative_cost: f32, accuracy_rank: u8) -> ModelDescriptor {
         ModelDescriptor {
-            id: ModelId("m".into()),
-            display_name: "M".into(),
+            id: ModelId(id.into()),
+            display_name: id.into(),
             description: String::new(),
             url: String::new(),
             sha256: String::new(),
             size_bytes: 1,
             approx_ram_mb: 1,
             is_default,
-            suits_slow_hardware,
+            relative_cost,
+            accuracy_rank,
         }
     }
 
+    fn catalog(default: &str) -> Vec<ModelDescriptor> {
+        vec![
+            model("large", default == "large", 4.0, 3),
+            model("medium", default == "medium", 3.0, 2),
+            model("small", default == "small", 1.0, 1),
+        ]
+    }
+
+    fn recommend(default: &str, active: &str, factor: f32, slow: bool) -> Option<String> {
+        recommended_model_id(&catalog(default), &ModelId(active.into()), factor, slow)
+            .map(|id| id.0)
+    }
+
     #[test]
-    fn slow_hardware_is_recommended_the_light_model() {
-        let large = descriptor(true, false);
-        let small = descriptor(false, true);
-        assert!(small.is_recommended(true) && !large.is_recommended(true));
-        assert!(large.is_recommended(false) && !small.is_recommended(false));
+    fn fast_hardware_is_recommended_the_default() {
+        // Apple Silicon: Large is the default and stays the recommendation.
+        assert_eq!(recommend("large", "large", 35.0, false).as_deref(), Some("large"));
+        assert_eq!(recommend("large", "small", 0.0, false).as_deref(), Some("large"));
+    }
+
+    #[test]
+    fn slow_hardware_is_recommended_the_most_accurate_model_that_keeps_up() {
+        // Small at 5x: Medium is expected at 5/3 = 1.67x, Large at 1.25x.
+        assert_eq!(recommend("small", "small", 5.0, true).as_deref(), Some("medium"));
+        // Small at 7x: Large is expected at 1.75x.
+        assert_eq!(recommend("small", "small", 7.0, true).as_deref(), Some("large"));
+        // Large at 0.5x: only Small (2x) keeps up.
+        assert_eq!(recommend("small", "large", 0.5, true).as_deref(), Some("small"));
+        // Medium at 1.6x on a slow Mac keeps itself; Large would be 1.2x.
+        assert_eq!(recommend("small", "medium", 1.6, true).as_deref(), Some("medium"));
+    }
+
+    #[test]
+    fn slow_hardware_without_a_usable_measurement_gets_the_lightest_model() {
+        // Unmeasured.
+        assert_eq!(recommend("small", "small", 0.0, true).as_deref(), Some("small"));
+        // Nothing keeps up, not even Small.
+        assert_eq!(recommend("small", "small", 0.8, true).as_deref(), Some("small"));
+        // The active model is not in the list, so its cost is unknown.
+        assert_eq!(recommend("small", "gone", 9.0, true).as_deref(), Some("small"));
+        assert_eq!(recommend("small", "small", f32::NAN, true).as_deref(), Some("small"));
+    }
+
+    #[test]
+    fn an_empty_list_recommends_nothing() {
+        assert!(recommended_model_id(&[], &ModelId("small".into()), 5.0, true).is_none());
     }
 }
