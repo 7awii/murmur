@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: list_entries, enabled_entries, create_entry,
- *   update_entry, delete_entry, touch_entry, recent_terms
+ *   update_entry, delete_entry, touch_entry, recent_terms, find_entry
  * WHAT:  Pure SQLite access to the dictionary table.
  * WHY:   `recent_terms` exists because the engine's vocabulary prompt has a
  *        hard token budget. A prompt that overflows is silently truncated by
@@ -44,6 +44,38 @@ pub fn recent_terms(db: &Database, limit: i64) -> AppResult<Vec<String>> {
         )?;
         let rows = stmt.query_map(params![limit], |row| row.get::<_, String>(0))?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    })
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: find_entry
+ * WHAT:  The entry an add would collide with: same match kind and pattern,
+ *        compared without case when `ignore_case` (an exact-case row first).
+ * WHY:   The unique index is case-sensitive, but a case-insensitive entry for
+ *        "murmer" already matches "Murmer" — two rows would fight over the
+ *        same words. Whether case matters is the caller's rule (MatchKind),
+ *        passed in. SQLite's NOCASE folds ASCII only.
+ * WHERE: ipc/commands/dictionary.rs (create_dictionary_entry).
+ */
+pub fn find_entry(
+    db: &Database,
+    pattern: &str,
+    match_kind: MatchKind,
+    ignore_case: bool,
+) -> AppResult<Option<DictionaryEntry>> {
+    db.with_connection(|conn| {
+        let mut stmt = conn.prepare(&format!(
+            "{SELECT_COLUMNS}
+              WHERE match_kind = ?2
+                AND (pattern = ?1 OR (?3 AND pattern = ?1 COLLATE NOCASE))
+              ORDER BY pattern = ?1 DESC, id
+              LIMIT 1"
+        ))?;
+        let mut rows = stmt.query(params![pattern, match_kind.as_str(), ignore_case])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(row_to_entry(row)?)),
+            None => Ok(None),
+        }
     })
 }
 
@@ -167,6 +199,18 @@ mod tests {
         assert_eq!(list_entries(&db)?.len(), 1);
         assert_eq!(enabled_entries(&db)?.len(), 0);
         assert_eq!(recent_terms(&db, 10)?.len(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_word_entry_is_found_whatever_its_case() -> AppResult<()> {
+        let db = Database::open_in_memory()?;
+        let id = create_entry(&db, "murmer", "Murmur", MatchKind::Word, 1)?;
+
+        let found = find_entry(&db, "Murmer", MatchKind::Word, true)?;
+        assert_eq!(found.map(|entry| entry.id), Some(id));
+        assert!(find_entry(&db, "Murmer", MatchKind::Word, false)?.is_none());
+        assert!(find_entry(&db, "murmer", MatchKind::Substring, true)?.is_none());
         Ok(())
     }
 }

@@ -1,13 +1,24 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: list_dictionary, create_dictionary_entry,
- *   update_dictionary_entry, delete_dictionary_entry, DictionaryEntryInput
+ *   update_dictionary_entry, delete_dictionary_entry, DictionaryEntryInput,
+ *   plan_write, WritePlan, duplicate_entry
  * WHAT:  CRUD over the custom vocabulary.
  * WHY:   The highest value-per-line feature in the app: every user has twenty
  *        terms the model gets wrong, and fixing them fixes most of what people
  *        experience as accuracy. Validation is strict about empty patterns
  *        because an empty pattern would match everywhere and corrupt every
  *        transcript.
- * WHERE: Consumed by the Dictionary section of Settings.
+ *
+ *        Adding never fails because the term exists. The same pattern (case
+ *        ignored where its match kind ignores case) with the same replacement
+ *        is UNCHANGED — the user is told it is already there. The same pattern
+ *        with a different replacement UPDATES that entry rather than adding a
+ *        second one: the newest correction is the user's current intent, and
+ *        two entries for one heard term would fight, the winner decided by
+ *        row order rather than by the user. A disabled exact match is
+ *        re-enabled (UPDATED), since adding it again means "use this".
+ * WHERE: Consumed by the Dictionary section of Settings and by the chat's
+ *        WordCorrection.
  */
 
 use tauri::State;
@@ -18,7 +29,7 @@ use crate::ipc::factory::{execute, CommandSpec, Validate};
 use crate::registry::CapabilityKey;
 use crate::services::dictionary;
 use crate::telemetry::now_ms;
-use crate::types::{DictionaryEntry, DictionaryId, MatchKind};
+use crate::types::{DictionaryEntry, DictionaryId, DictionaryWrite, DictionaryWriteOutcome, MatchKind};
 
 /// Long enough for a product name, short enough that it cannot be a paragraph.
 const MAX_TERM_LEN: usize = 120;
@@ -61,20 +72,50 @@ impl Validate for CreateDictionaryEntryInput {
 const CREATE: CommandSpec =
     CommandSpec::new("create_dictionary_entry", CapabilityKey::Dictionary).exclusive();
 
+/**
+ * SOURCE OF TRUTH KEYWORDS: WritePlan, plan_write
+ * WHAT:  The entry an add collides with (if any) + the new replacement -> what
+ *        to do. Pure, so the duplicate rule in the header is tested directly.
+ */
+#[derive(Debug, PartialEq, Eq)]
+enum WritePlan {
+    Create,
+    Update(DictionaryId),
+    Keep(DictionaryId),
+}
+
+fn plan_write(existing: Option<&DictionaryEntry>, replacement: &str) -> WritePlan {
+    match existing {
+        None => WritePlan::Create,
+        Some(entry) if entry.enabled && entry.replacement == replacement => {
+            WritePlan::Keep(entry.id.clone())
+        }
+        Some(entry) => WritePlan::Update(entry.id.clone()),
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn create_dictionary_entry(
     state: State<'_, AppState>,
     input: CreateDictionaryEntryInput,
-) -> Result<DictionaryId, AppError> {
+) -> Result<DictionaryWrite, AppError> {
     execute(&state, CREATE, input, |ctx, input| async move {
-        dictionary::create_entry(
-            ctx.db(),
-            input.pattern.trim(),
-            input.replacement.trim(),
-            input.match_kind,
-            now_ms(),
-        )
+        let pattern = input.pattern.trim();
+        let replacement = input.replacement.trim();
+        let kind = input.match_kind;
+        let existing = dictionary::find_entry(ctx.db(), pattern, kind, kind.ignores_case())?;
+        Ok(match plan_write(existing.as_ref(), replacement) {
+            WritePlan::Create => DictionaryWrite {
+                id: dictionary::create_entry(ctx.db(), pattern, replacement, kind, now_ms())?,
+                outcome: DictionaryWriteOutcome::Added,
+            },
+            WritePlan::Update(id) => {
+                dictionary::update_entry(ctx.db(), &id, replacement, kind, true)?;
+                DictionaryWrite { id, outcome: DictionaryWriteOutcome::Updated }
+            }
+            WritePlan::Keep(id) => DictionaryWrite { id, outcome: DictionaryWriteOutcome::Unchanged },
+        })
     })
     .await
 }
@@ -144,4 +185,40 @@ pub async fn delete_dictionary_entry(
         dictionary::delete_entry(ctx.db(), &input.id)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(replacement: &str, enabled: bool) -> DictionaryEntry {
+        DictionaryEntry {
+            id: DictionaryId(7),
+            pattern: "murmer".into(),
+            replacement: replacement.into(),
+            match_kind: MatchKind::Word,
+            enabled,
+            used_at: None,
+        }
+    }
+
+    #[test]
+    fn a_new_term_is_created() {
+        assert_eq!(plan_write(None, "Murmur"), WritePlan::Create);
+    }
+
+    #[test]
+    fn the_same_pair_again_is_a_no_op() {
+        assert_eq!(plan_write(Some(&entry("Murmur", true)), "Murmur"), WritePlan::Keep(DictionaryId(7)));
+    }
+
+    #[test]
+    fn the_same_term_with_a_new_correction_updates_it() {
+        assert_eq!(plan_write(Some(&entry("Murmur", true)), "Murmur app"), WritePlan::Update(DictionaryId(7)));
+    }
+
+    #[test]
+    fn adding_a_disabled_pair_again_re_enables_it() {
+        assert_eq!(plan_write(Some(&entry("Murmur", false)), "Murmur"), WritePlan::Update(DictionaryId(7)));
+    }
 }

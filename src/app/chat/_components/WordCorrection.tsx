@@ -5,7 +5,10 @@
  *        phrase selected: a corrected-text field and two actions — "Add to
  *        Dictionary" (heard -> correct, so future dictations are biased and
  *        replaced) and "Also fix this message" (rewrites the History text the
- *        message reads from). Each shows a small confirmation when it lands.
+ *        message reads from). Each shows a small confirmation when it lands;
+ *        the Dictionary one says whether the term was added, updated or was
+ *        already there (the dictionary owner decides — see
+ *        ipc/commands/dictionary.rs — so a repeat is never an error).
  * WHY:   Both actions go through their owners: the dictionary through
  *        create_dictionary_entry (the same entry Settings makes), the message
  *        through correct_message (conversation/correct.rs), whose
@@ -23,12 +26,19 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { BookPlus, Check, PencilLine, X } from "lucide-react";
-import { commands, type AppError, type ConversationMessage } from "@/lib/bindings";
+import { commands, type AppError, type ConversationMessage, type DictionaryWriteOutcome } from "@/lib/bindings";
 import { unwrapCommand, useDismiss } from "@/lib";
 import { ErrorSurface } from "@/components/global";
 
 /** The backend's limit for a dictionary term and a correction. */
 const MAX_TERM_LEN = 120;
+
+/** What the Dictionary button says once the dictionary owner has answered. */
+const ADDED_LABEL: Readonly<Record<DictionaryWriteOutcome, string>> = {
+  ADDED: "Added to Dictionary",
+  UPDATED: "Dictionary updated",
+  UNCHANGED: "Already in Dictionary",
+};
 
 const FIELD_CLASS = "hairline h-8 min-w-0 flex-1 rounded-input bg-sunken px-2 text-body text-text-primary";
 const ACTION_CLASS =
@@ -60,7 +70,7 @@ const setTextInput = (active: boolean) => void unwrapCommand(() => commands.setC
 
 export function WordCorrection({ message, heard, at, onClose }: WordCorrectionProps) {
   const rootRef = useRef<HTMLFormElement>(null);
-  const [added, setAdded] = useState(false);
+  const [added, setAdded] = useState<DictionaryWriteOutcome | null>(null);
   const [fixed, setFixed] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const form = useForm<CorrectionValues>({
@@ -80,7 +90,7 @@ export function WordCorrection({ message, heard, at, onClose }: WordCorrectionPr
     const result = await unwrapCommand(() =>
       commands.createDictionaryEntry({ pattern: heard, replacement: correct, match_kind: "WORD" }),
     );
-    if (result.status === "ok") setAdded(true);
+    if (result.status === "ok") setAdded(result.data.outcome);
     else setError(result.error);
   });
 
@@ -127,9 +137,9 @@ export function WordCorrection({ message, heard, at, onClose }: WordCorrectionPr
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
-        <button type="submit" disabled={busy || added} className={ACTION_CLASS}>
+        <button type="submit" disabled={busy || added !== null} className={ACTION_CLASS}>
           {added ? <Check className="size-4 text-success" /> : <BookPlus className="size-4" />}
-          {added ? "Added to Dictionary" : "Add to Dictionary"}
+          {added ? ADDED_LABEL[added] : "Add to Dictionary"}
         </button>
         <button type="button" disabled={busy || fixed} onClick={() => void fixMessage()} className={ACTION_CLASS}>
           {fixed ? <Check className="size-4 text-success" /> : <PencilLine className="size-4" />}

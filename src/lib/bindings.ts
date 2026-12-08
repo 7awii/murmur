@@ -43,7 +43,7 @@ export const commands = {
 	deleteAppProfile: (input: DeleteProfileInput) => typedError<null, AppError>(__TAURI_INVOKE("delete_app_profile", { input })),
 	getStats: () => typedError<StatsSummary, AppError>(__TAURI_INVOKE("get_stats")),
 	listDictionary: () => typedError<DictionaryEntry[], AppError>(__TAURI_INVOKE("list_dictionary")),
-	createDictionaryEntry: (input: CreateDictionaryEntryInput) => typedError<DictionaryId, AppError>(__TAURI_INVOKE("create_dictionary_entry", { input })),
+	createDictionaryEntry: (input: CreateDictionaryEntryInput) => typedError<DictionaryWrite, AppError>(__TAURI_INVOKE("create_dictionary_entry", { input })),
 	updateDictionaryEntry: (input: UpdateDictionaryEntryInput) => typedError<null, AppError>(__TAURI_INVOKE("update_dictionary_entry", { input })),
 	deleteDictionaryEntry: (input: DeleteDictionaryEntryInput) => typedError<null, AppError>(__TAURI_INVOKE("delete_dictionary_entry", { input })),
 	getEngineCapabilities: () => typedError<EngineCapabilities, AppError>(__TAURI_INVOKE("get_engine_capabilities")),
@@ -477,6 +477,25 @@ export type DictionaryEntry = {
 };
 
 export type DictionaryId = number;
+
+export type DictionaryWrite = {
+	id: DictionaryId,
+	outcome: DictionaryWriteOutcome,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: DictionaryWriteOutcome, DictionaryWrite
+ *  * WHAT:  What adding an entry actually did: a new entry, an existing one given
+ *  *        a new replacement (or re-enabled), or nothing because it was already
+ *  *        there exactly.
+ *  * WHY:   Adding the same word twice is normal — from Settings and again from
+ *  *        the chat — and must read as a confirmation, not an error. The caller
+ *  *        is told which, so it can say "Already in Dictionary".
+ *  * WHERE: Returned by create_dictionary_entry (ipc/commands/dictionary.rs).
+ *  
+ */
+export type DictionaryWriteOutcome = "ADDED" | "UPDATED" | "UNCHANGED";
 
 export type DownloadProgress = {
 	model_id: ModelId,
