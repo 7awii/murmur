@@ -1,6 +1,6 @@
 /**
- * SOURCE OF TRUTH KEYWORDS: StateDot, StateDotProps, PillTone, TONE_CLASS
- * WHAT:  The pill's status dot, in the tone of the current state, breathing
+ * SOURCE OF TRUTH KEYWORDS: StateDot, StateDotProps, StateTone, TONE_CLASS
+ * WHAT:  A session status dot, in the tone of the current state, breathing
  *        while recording.
  * WHY:   THERE ARE ONLY TWO TONES NOW, and that is the point. The app has no
  *        accent hue any more (docs/04 §2), so a dot cannot carry state by
@@ -14,20 +14,23 @@
  *        here would be competing with the audio thread for frames every frame
  *        for minutes. Under prefers-reduced-motion the global rule collapses it
  *        rather than this component branching.
- * WHERE: The left slot of the pill, every state.
+ * WHERE: The left slot of the pill, every state, and the floating bubble —
+ *        global because both show the same session state.
  */
 
+import type { SessionState } from "@/lib/bindings";
+import { isTransientFailure } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 
-export type PillTone = "ink" | "danger";
+export type StateTone = "ink" | "danger";
 
 export interface StateDotProps {
-  tone: PillTone;
+  tone: StateTone;
   /** The 2s opacity pulse of docs/04 §7 — recording only. */
   pulsing?: boolean;
 }
 
-const TONE_CLASS: Readonly<Record<PillTone, string>> = {
+const TONE_CLASS: Readonly<Record<StateTone, string>> = {
   ink: "bg-text-primary",
   danger: "bg-danger",
 };
@@ -43,4 +46,16 @@ export function StateDot({ tone, pulsing = false }: StateDotProps) {
       )}
     />
   );
+}
+
+/**
+ * WHAT:  The tone a session state shows in.
+ * WHY:   One rule for every surface that shows session state. "Not yet" is not
+ *        a fault: a red dot on a first-ever keypress says the app is broken
+ *        when it is seven seconds old (docs/04 §2).
+ * WHERE: The pill and the floating bubble.
+ */
+export function toneForState(state: SessionState): StateTone {
+  if (state.kind !== "FAILED") return "ink";
+  return isTransientFailure(state.code) ? "ink" : "danger";
 }

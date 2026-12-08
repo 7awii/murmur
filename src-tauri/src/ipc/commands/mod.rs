@@ -15,6 +15,7 @@ pub mod engine;
 pub mod files;
 pub mod history;
 pub mod models;
+pub mod overlays;
 pub mod profiles;
 pub mod session;
 pub mod settings;

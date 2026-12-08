@@ -57,6 +57,35 @@ export const commands = {
 	listInputDevices: () => typedError<DeviceInfo[], AppError>(__TAURI_INVOKE("list_input_devices")),
 	/**
 	 * 
+	 *  * WHAT:  One click on the bubble.
+	 *  * WHY:   Logs the frontmost app at the click and again shortly after: the two
+	 *  *        must match, which is the proof that the bubble is a non-activating
+	 *  *        panel and the paste target kept focus.
+	 *  * WHERE: Bubble.tsx, on every primary-button click.
+	 *  
+	 */
+	bubbleClick: (input: BubbleClickInput) => typedError<null, AppError>(__TAURI_INVOKE("bubble_click", { input })),
+	/**
+	 * 
+	 *  * WHAT:  "Hide bubble" from the bubble's menu.
+	 *  * WHY:   Turns `bubble.enabled` off rather than hiding the window, so the
+	 *  *        setting stays the one thing that decides whether the bubble exists —
+	 *  *        and the Settings toggle brings it back. The settings watcher in
+	 *  *        bootstrap hides it on the change.
+	 *  
+	 */
+	hideBubble: () => typedError<null, AppError>(__TAURI_INVOKE("hide_bubble")),
+	/**
+	 * 
+	 *  * WHAT:  "Open Settings" from the bubble's menu: the dashboard, on Settings.
+	 *  * WHY:   The route comes from the Settings capability's nav entry in the
+	 *  *        registry, and the dashboard routes by its URL hash, which is
+	 *  *        addressable from outside the frontend (see use-hash-route.ts).
+	 *  
+	 */
+	openSettings: () => typedError<null, AppError>(__TAURI_INVOKE("open_settings")),
+	/**
+	 * 
 	 *  * WHAT:  The running version, with no network request.
 	 *  * WHY:   Separate from check_for_update on purpose: that answer is absent when
 	 *  *        the user has turned checks off and is an error when offline or before
@@ -156,6 +185,11 @@ export type AudioLevel = {
  */
 export type AudioLevelChanged = {
 	level: AudioLevel,
+};
+
+export type BubbleClickInput = {
+	/**  The browser's click count (MouseEvent.detail): 1, then 2 on a double. */
+	count: number,
 };
 
 /**

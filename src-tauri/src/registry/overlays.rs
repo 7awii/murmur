@@ -43,6 +43,15 @@ pub struct OverlayDef {
      * into; one that takes no clicks (the pill) also ignores the cursor.
      */
     pub accepts_clicks: bool,
+    /**
+     * SOURCE OF TRUTH KEYWORDS: non_activating_overlay
+     * Clicking or dragging it never activates Murmur. A click on a normal
+     * window of an inactive app activates that app — pulling the user out of
+     * the document they are dictating into, so the paste lands in Murmur
+     * instead. Such an overlay becomes a non-activating NSPanel (overlay.rs,
+     * make_non_activating). Every overlay that takes clicks must declare it.
+     */
+    pub non_activating: bool,
     pub material: OverlayMaterial,
     /// The design token its glass is rounded by (tokens.css).
     pub radius_token: &'static str,
@@ -59,6 +68,7 @@ pub static OVERLAYS: &[OverlayDef] = &[
         anchor: OverlayAnchor::BottomCenter,
         draggable: false,
         accepts_clicks: false,
+        non_activating: false,
         material: OverlayMaterial::Hud,
         radius_token: "--radius-pill",
         position_setting: None,
@@ -71,8 +81,9 @@ pub static OVERLAYS: &[OverlayDef] = &[
         anchor: OverlayAnchor::BottomRight,
         draggable: true,
         accepts_clicks: true,
+        non_activating: true,
         material: OverlayMaterial::Hud,
-        radius_token: "--radius-pill",
+        radius_token: "--radius-bubble",
         position_setting: Some(keys::OVERLAY_BUBBLE_POSITION),
     },
     OverlayDef {
@@ -83,6 +94,7 @@ pub static OVERLAYS: &[OverlayDef] = &[
         anchor: OverlayAnchor::Center,
         draggable: true,
         accepts_clicks: true,
+        non_activating: true,
         material: OverlayMaterial::Popover,
         radius_token: "--radius-window",
         position_setting: Some(keys::OVERLAY_CHAT_POSITION),
@@ -164,6 +176,20 @@ mod tests {
             if let Some(key) = def.position_setting {
                 let setting = super::super::setting_def(key).expect("position setting declared");
                 assert!(setting.internal, "`{key}` is app state, not a preference");
+            }
+        }
+    }
+
+    /// An overlay that takes clicks must never activate Murmur when clicked.
+    #[test]
+    fn every_clickable_overlay_is_non_activating() {
+        for def in OVERLAYS {
+            if def.accepts_clicks {
+                assert!(
+                    def.non_activating,
+                    "{:?} takes clicks but would activate Murmur",
+                    def.key
+                );
             }
         }
     }

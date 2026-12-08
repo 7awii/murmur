@@ -130,6 +130,11 @@ fn create(app: &AppHandle, def: &'static OverlayDef, db: &Database) -> tauri::Re
     if !def.accepts_clicks {
         let _ = window.set_ignore_cursor_events(true);
     }
+    // The class swap comes FIRST, before anything else attaches to the window:
+    // see make_non_activating on key-value observing.
+    if def.non_activating {
+        make_non_activating(&window, def);
+    }
     apply_glass(&window, def);
     apply_float(&window);
     if def.draggable {
@@ -141,6 +146,137 @@ fn create(app: &AppHandle, def: &'static OverlayDef, db: &Database) -> tauri::Re
         "overlay window created"
     );
     Ok(())
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: make_non_activating, NonactivatingPanel,
+ *   object_setClass, class_swap_size_check
+ * WHAT:  Turns an overlay's window into a non-activating NSPanel, so clicking
+ *        or dragging it never activates Murmur.
+ * WHY:   Only an NSPanel with NSWindowStyleMaskNonactivatingPanel can take a
+ *        click from an inactive app without activating it, and Tauri creates
+ *        NSWindows — tao's own runtime subclass, "TaoWindow". There is no
+ *        builder option, so the live object's class is swapped to NSPanel
+ *        (the technique tauri-nspanel uses), written here because the user
+ *        chose no new dependency.
+ *
+ *        Why the swap is safe, and the one check that keeps it safe: an object
+ *        may only be re-classed to a class whose instances are no larger than
+ *        the memory it was allocated with. NSPanel declares no instance
+ *        variables of its own — on macOS 26 its instance size equals
+ *        NSWindow's, 520 bytes — and TaoWindow is NSWindow plus one byte, so
+ *        the object always has room. The sizes are compared at runtime before
+ *        every swap and the swap is refused (logged, window left as it was)
+ *        if that ever stops being true.
+ *
+ *        What the swap gives up, deliberately: TaoWindow's three overrides
+ *        and its `focusable` ivar. Its sendEvent: override only serves
+ *        movable-by-background windows (overlays drag through
+ *        start_dragging), and canBecomeKey/Main fall back to NSPanel's own.
+ *        NEVER call tao's set_focusable on an overlay after this: it reads
+ *        the `focusable` ivar from the class, which NSPanel does not have.
+ *        hidesOnDeactivate is turned off because NSPanel defaults it to YES —
+ *        a panel of an app that is never active would otherwise never show.
+ *
+ *        KEY-VALUE OBSERVING, measured on macOS 26: by the time build()
+ *        returns, the window's class is already NSKVONotifying_TaoWindow —
+ *        AppKit/WebKit observe three of its key paths (_windowLayerContext,
+ *        contentLayoutRect, titlebarAppearsTransparent). The swap replaces
+ *        that KVO subclass too, so those observers stop being notified. For
+ *        an overlay that is borderless, fixed-size and never changes its
+ *        titlebar, contentLayoutRect and titlebarAppearsTransparent cannot
+ *        change, so nothing is lost. _windowLayerContext CAN change when a
+ *        window moves to a display with a different graphics context; on a
+ *        multi-display setup the overlay's webview may then not be told.
+ *        Unverified (one display here); the observers are logged at creation
+ *        so a report can be checked against them. The swap runs as early as
+ *        possible — before the glass — but the KVO subclass is installed
+ *        inside Tauri's build(), before any code of ours can run.
+ * WHERE: create, for every entry that declares `non_activating`.
+ */
+fn make_non_activating(window: &WebviewWindow, def: &OverlayDef) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::runtime::AnyObject;
+        use objc2::ClassType;
+        use objc2_app_kit::{NSPanel, NSWindowStyleMask};
+
+        let Some(ns_window) = ns_window(window) else {
+            tracing::warn!(overlay = def.label, "no NSWindow to make non-activating");
+            return;
+        };
+        let current = ns_window.class();
+        let panel = NSPanel::class();
+        // Who is key-value observing this window, logged so the class swap's
+        // effect on them is on record (see the WHY above).
+        // SAFETY: observationInfo and description are NSObject API; a null
+        // pointer (no observers) is checked before use.
+        let observers = unsafe {
+            let info: *mut AnyObject = objc2::msg_send![&*ns_window, observationInfo];
+            if info.is_null() {
+                String::from("none")
+            } else {
+                let text: *mut objc2_foundation::NSString = objc2::msg_send![info, description];
+                text.as_ref().map(|t| t.to_string()).unwrap_or_default()
+            }
+        };
+        tracing::info!(overlay = def.label, %observers, "key-value observers before the class swap");
+        if panel.instance_size() > current.instance_size() {
+            tracing::warn!(
+                overlay = def.label,
+                window_class = %current.name().to_string_lossy(),
+                window_size = current.instance_size(),
+                panel_size = panel.instance_size(),
+                "NSPanel is larger than the window object; refusing the class swap"
+            );
+            return;
+        }
+        // SAFETY: the size check above guarantees the object's allocation can
+        // hold an NSPanel; NSPanel is a subclass of NSWindow, so every method
+        // AppKit or tao calls on it from here on exists. Main thread (setup).
+        unsafe {
+            objc2::ffi::object_setClass(
+                objc2::rc::Retained::as_ptr(&ns_window) as *mut AnyObject,
+                panel,
+            );
+        }
+        ns_window.setStyleMask(ns_window.styleMask() | NSWindowStyleMask::NonactivatingPanel);
+        ns_window.setHidesOnDeactivate(false);
+        tracing::info!(
+            overlay = def.label,
+            from = %current.name().to_string_lossy(),
+            to = %ns_window.class().name().to_string_lossy(),
+            non_activating = ns_window.styleMask().contains(NSWindowStyleMask::NonactivatingPanel),
+            "overlay is a non-activating panel"
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (window, def);
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: log_frontmost_app, focus_check
+ * WHAT:  Logs which app is frontmost, tagged with a context string.
+ * WHY:   The test of "a click never steals focus" is that the frontmost app is
+ *        the same before and after it. Logged rather than asserted, because
+ *        only a real click on a real screen can produce the evidence.
+ * WHERE: The bubble click command, before and 300ms after each click.
+ */
+pub fn log_frontmost_app(app: &AppHandle, context: &'static str) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app.run_on_main_thread(move || {
+            let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
+            let bundle = workspace
+                .frontmostApplication()
+                .and_then(|running| running.bundleIdentifier())
+                .map(|id| id.to_string())
+                .unwrap_or_default();
+            tracing::info!(context, frontmost = %bundle, "frontmost application");
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, context);
 }
 
 /// The window's glass: an NSVisualEffectView, rounded by the entry's token,
@@ -692,6 +828,28 @@ mod tests {
         assert_eq!(
             load_position(db, crate::registry::keys::OVERLAY_BUBBLE_POSITION),
             Some(spot)
+        );
+    }
+
+    /// Every overlay's glass radius can round its window, and the bubble's
+    /// registry size is its design token — the window is the bubble.
+    #[test]
+    fn overlay_geometry_agrees_with_the_design_tokens() {
+        for def in OVERLAYS {
+            let radius = crate::tray::design_token(def.radius_token);
+            assert!(
+                radius * 2.0 <= def.size.0.min(def.size.1) + f64::EPSILON,
+                "{:?}: radius {radius} cannot round a {:?} window",
+                def.key,
+                def.size
+            );
+        }
+        let bubble = overlay_def(OverlayKey::Bubble).expect("the bubble is an overlay");
+        let size = crate::tray::design_token("--bubble-size");
+        assert_eq!(
+            bubble.size,
+            (size, size),
+            "the bubble window must be --bubble-size"
         );
     }
 }

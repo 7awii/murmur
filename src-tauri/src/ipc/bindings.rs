@@ -83,6 +83,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::system::request_permission,
             commands::system::open_privacy_pane,
             commands::system::list_input_devices,
+            // Overlays
+            commands::overlays::bubble_click,
+            commands::overlays::hide_bubble,
+            commands::overlays::open_settings,
             // Updates
             commands::updates::get_app_version,
             commands::updates::check_for_update,
