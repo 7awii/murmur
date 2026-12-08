@@ -1,14 +1,17 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: MessageBubble, MessageBubbleProps, TONE_FOR_KIND,
  *   MessageKind, copy-transcript, cancelled-marker
- * WHAT:  Draws one ConversationMessage as a ChatBubble: the tone by its kind,
- *        a listening dot while live, a Copy button with a check while final,
- *        and a wordless marker when cancelled.
+ * WHAT:  Draws one ConversationMessage — one spoken segment — as a ChatBubble:
+ *        the tone by its kind, a listening dot while live, a Copy button with a
+ *        check while final, and a wordless marker when cancelled.
  * WHY:   The kind-to-look mapping is one Record so a new MessageKind fails
  *        the type check here instead of rendering as nothing. Cancelled shows
  *        no text even if some arrived — Escape means gone, and the feed already
  *        dropped it. Copy goes through useCopyText (the copy_text command):
  *        this window never takes focus, so the web clipboard would refuse it.
+ *        A segment's text is its exact slice of the dictation, leading space
+ *        included (so Copy all can join them); it is trimmed for display and
+ *        for copying one bubble.
  * WHERE: The renderMessage slot of ChatThread in src/app/chat/Chat.tsx.
  */
 
@@ -38,12 +41,13 @@ export function MessageBubble({ message, copied, onCopy }: MessageBubbleProps) {
   if (tone === "live") {
     return (
       <ChatBubble tone="live" indicator={<ListeningIndicator label="Listening" />}>
-        {message.text.length > 0 ? message.text : "Listening…"}
+        {message.text.trim()}
       </ChatBubble>
     );
   }
 
-  const canCopy = message.text.length > 0;
+  const words = message.text.trim();
+  const canCopy = words.length > 0;
   return (
     <ChatBubble
       tone={tone}
@@ -52,7 +56,7 @@ export function MessageBubble({ message, copied, onCopy }: MessageBubbleProps) {
           <button
             type="button"
             aria-label={copied ? "Copied" : "Copy transcript"}
-            onClick={() => onCopy(message)}
+            onClick={() => onCopy({ ...message, text: words })}
             className="rounded-input p-1 text-text-secondary transition-colors hover:bg-sunken hover:text-text-primary"
           >
             {copied ? <Check className="size-4 text-success" /> : <Copy className="size-4" />}
@@ -60,7 +64,7 @@ export function MessageBubble({ message, copied, onCopy }: MessageBubbleProps) {
         ) : null
       }
     >
-      {message.text}
+      {words}
     </ChatBubble>
   );
 }

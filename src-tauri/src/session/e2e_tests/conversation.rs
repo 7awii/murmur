@@ -2,8 +2,9 @@
  * SOURCE OF TRUTH KEYWORDS: conversation_e2e, MessageUpserted, final_linked,
  *   cancel_marker_e2e, ConversationFeed
  * WHAT:  End-to-end tests of the conversation feed behind the real session
- *        actor: a delivered recording becomes one final message whose words
- *        are the paste, and a cancelled one leaves a wordless marker.
+ *        actor: a delivered recording becomes a stack of final messages whose
+ *        words join into the paste, and a cancelled one leaves a wordless
+ *        marker.
  * WHY:   The unit tests in conversation/tests.rs drive the feed by hand; only
  *        the actor shows that every exit — delivery and Escape — actually
  *        reaches it through LiveText, and that delivery's History row is there
@@ -53,7 +54,7 @@ async fn last_upsert(harness: &Harness) -> Option<ConversationMessage> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_delivered_recording_becomes_one_final_message_with_the_pasted_words() {
+async fn a_delivered_recording_becomes_final_messages_that_join_into_the_paste() {
     let Some(samples) = speech() else {
         eprintln!("skipped: could not synthesise speech");
         return;
@@ -67,7 +68,6 @@ async fn a_delivered_recording_becomes_one_final_message_with_the_pasted_words()
     let delivered = harness.injector.delivered.lock().clone().expect("nothing was pasted");
     let final_upsert = last_upsert(&harness).await.expect("no final message was upserted");
     assert_eq!(final_upsert.kind, MessageKind::TranscriptFinal);
-    assert_eq!(final_upsert.text, delivered);
 
     let thread = harness
         .ctx
@@ -75,9 +75,16 @@ async fn a_delivered_recording_becomes_one_final_message_with_the_pasted_words()
         .thread(&harness.db, &final_upsert.conversation_id)
         .expect("thread read")
         .expect("conversation exists");
-    assert_eq!(thread.messages.len(), 1, "one message per dictation: {thread:#?}");
-    assert_eq!(thread.messages[0].id, final_upsert.id, "the live bubble became the final one");
-    assert_eq!(thread.messages[0].text, delivered, "linked to the History row");
+    assert!(
+        thread.messages.iter().all(|m| m.kind == MessageKind::TranscriptFinal),
+        "every segment settled: {thread:#?}"
+    );
+    assert!(
+        thread.messages.iter().any(|m| m.id == final_upsert.id),
+        "the live bubbles became the final ones"
+    );
+    let joined: String = thread.messages.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(joined, delivered, "the segments are spans of the History row");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

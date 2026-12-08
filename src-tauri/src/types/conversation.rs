@@ -201,3 +201,32 @@ pub struct ConversationThread {
     pub conversation: Conversation,
     pub messages: Vec<ConversationMessage>,
 }
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: ConversationCursor, older_page, feed_cursor
+ * WHAT:  Where the next older page of the continuous feed starts: the oldest
+ *        conversation already loaded.
+ * WHY:   A keyset, not an offset. New dictations arrive at the newest end
+ *        while the reader scrolls up; an offset would shift under them and
+ *        repeat or skip a dictation. The id breaks ties between equal times.
+ * WHERE: Returned inside ConversationPage; sent back by list_conversation_page.
+ */
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct ConversationCursor {
+    #[specta(type = TsNumber)]
+    pub created_at: i64,
+    pub id: ConversationId,
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: ConversationPage, continuous_feed
+ * WHAT:  One page of the continuous chat: whole conversations, oldest first,
+ *        and the cursor for the page before them (None when this page reaches
+ *        the first dictation).
+ * WHERE: Built by conversation/page.rs; returned by list_conversation_page.
+ */
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct ConversationPage {
+    pub threads: Vec<ConversationThread>,
+    pub older: Option<ConversationCursor>,
+}

@@ -1,9 +1,10 @@
 /*!
- * SOURCE OF TRUTH KEYWORDS: bubble_click, hide_bubble, open_settings,
+ * SOURCE OF TRUTH KEYWORDS: bubble_click, hide_bubble, open_settings, close_chat,
  *   ClickGate, BubbleClickInput, double_click_interval, bubble_gestures
  * WHAT:  The floating bubble's actions: a click starts or stops dictation, a
- *        double-click opens the chat window, and its menu hides the bubble or
- *        opens Settings.
+ *        double-click opens or closes the chat window, and its menu hides the
+ *        bubble, closes the chat or opens Settings. close_chat also serves the
+ *        chat window's own × and Escape.
  * WHY:   Through the command factory like every other command, so validation,
  *        tracing and errors have one implementation. The single/double-click
  *        decision lives here rather than in the webview because it is the part
@@ -12,7 +13,7 @@
  *        A single click has to WAIT one double-click interval before it acts —
  *        otherwise the first click of every double-click would start a
  *        recording the second one was never meant to make.
- * WHERE: Called by src/app/bubble/Bubble.tsx.
+ * WHERE: Called by src/app/bubble/Bubble.tsx and src/app/chat/Chat.tsx.
  */
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -128,8 +129,8 @@ pub async fn bubble_click(
 
         match BUBBLE_CLICKS.press(input.count) {
             Gesture::Double => {
-                tracing::info!("bubble double-click: opening the chat window");
-                crate::overlay::show_overlay(&app, OverlayKey::Chat);
+                tracing::info!("bubble double-click: toggling the chat window");
+                crate::overlay::toggle_overlay(&app, OverlayKey::Chat);
             }
             Gesture::PendingSingle(ticket) => {
                 let state = ctx.state.clone();
@@ -167,6 +168,25 @@ pub async fn hide_bubble(state: State<'_, AppState>) -> Result<(), AppError> {
             now_ms(),
         )?;
         super::settings::announce(&ctx.state.app, Some(keys::BUBBLE_ENABLED.to_string()));
+        Ok(())
+    })
+    .await
+}
+
+const CLOSE_CHAT: CommandSpec = CommandSpec::new("close_chat", CapabilityKey::Overlays);
+
+/**
+ * WHAT:  Closes the chat window: its ×, Escape inside it, and "Close chat" in
+ *        the bubble's menu.
+ * WHY:   Through the overlay owner's hide, the only hide path an overlay has.
+ *        Its open/closed state is not remembered: the chat starts closed at
+ *        every launch.
+ */
+#[tauri::command]
+#[specta::specta]
+pub async fn close_chat(state: State<'_, AppState>) -> Result<(), AppError> {
+    execute(&state, CLOSE_CHAT, (), |ctx, ()| async move {
+        crate::overlay::hide_overlay(&ctx.state.app, OverlayKey::Chat, None);
         Ok(())
     })
     .await

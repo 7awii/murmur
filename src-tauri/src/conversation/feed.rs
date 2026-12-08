@@ -1,27 +1,34 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: ConversationFeed, observe, LiveThread,
- *   open_conversation, finish_session, TranscriptLive, TranscriptCancelled
+ *   open_conversation, finish_session, TranscriptLive, TranscriptCancelled,
+ *   stacked_segments
  * WHAT:  Subscribes to the live transcript stream and keeps one conversation
- *        per dictation session: one in-memory TranscriptLive message updated in
- *        place while decoding, then one persisted message when the session ends.
- * WHY:   Three rules decide the shape:
+ *        per dictation session: a stack of in-memory TranscriptLive messages,
+ *        one per spoken segment, that become persisted segments when the
+ *        session ends.
+ * WHY:   Four rules decide the shape:
  *
  *        1. No disk write per decode. Live text is a snapshot re-sent after
  *           every chunk (types::LiveTranscript), so it is held here and only
  *           the conversation row is written, once, on the first event.
- *        2. Escape means gone. A session that ends on an EMPTY final event —
+ *        2. A pause never replaces words. Each decode that adds words is its
+ *           own message, stacked under the ones before (stack.rs). The user
+ *           saw one bubble being rewritten after every pause and read it as
+ *           their words disappearing.
+ *        3. Escape means gone. A session that ends on an EMPTY final event —
  *           cancel, failure or silence, the stream draws no line between them —
- *           leaves a TranscriptCancelled marker with no words and no language.
- *           The live text held in memory is dropped with the entry.
- *        3. History owns the words. A TranscriptFinal row stores no text, only
- *           its session id; the thread reads sessions.final_text back
- *           (thread.rs). Storing a copy here would leave the words behind when
- *           the user deletes or purges that History entry. Delivery writes the
- *           History row before it publishes the final event, so the link
- *           resolves the moment a view hears about it.
+ *           leaves ONE TranscriptCancelled marker with no words and no
+ *           language. Every other bubble of it is withdrawn (sent with empty
+ *           text) and nothing of its live text is kept.
+ *        4. History owns the words. A finished segment stores no text, only
+ *           its session id and its byte span of sessions.final_text; the thread
+ *           reads the words back (thread.rs). Storing a copy here would leave
+ *           the words behind when the user deletes or purges that History
+ *           entry. Delivery writes the History row before it publishes the
+ *           final event, so the link resolves the moment a view hears about it.
  *
- *        The live message keeps its id and created_at when it becomes final, so
- *        a view replaces the bubble instead of adding a second one.
+ *        Each live message keeps its id and created_at when it becomes final,
+ *        so a view settles the bubbles in place instead of adding new ones.
  * WHERE: Called by session/live_transcript.rs on every LiveTranscript it
  *        publishes. Emits ConversationUpdated / MessageUpserted through
  *        ports::events::EventSink.
@@ -34,7 +41,7 @@ use parking_lot::Mutex;
 use crate::db::Database;
 use crate::error::AppResult;
 use crate::ports::events::EventSink;
-use crate::services::conversation_messages::{self, StoredMessage};
+use crate::services::conversation_messages::{self, StoredMessage, TextSpan};
 use crate::services::conversations;
 use crate::telemetry::now_ms;
 use crate::types::{
@@ -42,17 +49,19 @@ use crate::types::{
     MessageId, MessageKind, SessionId,
 };
 
-/// A session still decoding: its conversation and its one live message.
+use super::stack::LiveStack;
+
+/// A session still decoding: its conversation and its stack of live messages.
 pub(super) struct LiveThread {
     pub(super) conversation: Conversation,
-    pub(super) message: ConversationMessage,
+    pub(super) stack: LiveStack,
 }
 
 /**
  * SOURCE OF TRUTH KEYWORDS: ConversationFeed
  * WHAT:  The owner of conversation state that is not on disk yet.
  * WHY:   Shared behind one Arc by AppState and SessionContext, so the commands
- *        that read a thread see the same live message the actor is updating.
+ *        that read a thread see the same live messages the actor is updating.
  * WHERE: Constructed in AppState::new / SessionContext::new.
  */
 #[derive(Default)]
@@ -94,29 +103,47 @@ impl ConversationFeed {
             Some(thread) => thread,
             None => {
                 let conversation = open_conversation(db, events)?;
-                let message = ConversationMessage {
-                    id: MessageId::new(),
-                    conversation_id: conversation.id.clone(),
-                    kind: MessageKind::TranscriptLive,
-                    text: String::new(),
-                    session_id: Some(transcript.session_id.clone()),
-                    language: None,
-                    created_at: conversation.created_at,
-                };
                 live.entry(transcript.session_id.clone())
-                    .or_insert(LiveThread { conversation, message })
+                    .or_insert(LiveThread {
+                        conversation,
+                        stack: LiveStack::default(),
+                    })
             }
         };
-        thread.message.text = transcript.text.clone();
-        thread.message.language = transcript.language.clone();
-        events.message_upserted(&thread.message);
+        let conversation_id = thread.conversation.id.clone();
+        let after = thread
+            .stack
+            .messages
+            .last()
+            .map_or(thread.conversation.created_at, |m| m.created_at);
+        let changed = thread
+            .stack
+            .apply(&transcript.text, || ConversationMessage {
+                id: MessageId::new(),
+                conversation_id,
+                kind: MessageKind::TranscriptLive,
+                text: String::new(),
+                session_id: Some(transcript.session_id.clone()),
+                language: None,
+                // Strictly after the previous segment, so the stack sorts stably.
+                created_at: now_ms().max(after + 1),
+            });
+        for mut message in changed {
+            if !message.text.is_empty() {
+                message.language = transcript.language.clone();
+            }
+            events.message_upserted(&message);
+        }
+        for message in &mut thread.stack.messages {
+            message.language = transcript.language.clone();
+        }
         Ok(())
     }
 
     /**
      * SOURCE OF TRUTH KEYWORDS: finish_session
-     * WHAT:  Persists the one message a finished session leaves: its final
-     *        transcript link, or a wordless cancelled marker.
+     * WHAT:  Persists what a finished session leaves: its segments as spans of
+     *        the delivered text, or one wordless cancelled marker.
      * WHY:   A session that never decoded still gets its conversation here, so
      *        "one conversation per dictation session" holds for an instant
      *        Escape too.
@@ -128,58 +155,126 @@ impl ConversationFeed {
         transcript: &LiveTranscript,
     ) -> AppResult<()> {
         let taken = self.live.lock().remove(&transcript.session_id);
-        let (mut conversation, id, created_at) = match taken {
-            Some(thread) => (thread.conversation, thread.message.id, thread.message.created_at),
-            None => {
-                let conversation = open_conversation(db, events)?;
-                let created_at = conversation.created_at;
-                (conversation, MessageId::new(), created_at)
-            }
+        let (mut conversation, stack) = match taken {
+            Some(thread) => (thread.conversation, thread.stack),
+            None => (open_conversation(db, events)?, LiveStack::default()),
         };
 
-        let has_words = !transcript.text.trim().is_empty();
-        let (kind, text, language) = if has_words {
-            (MessageKind::TranscriptFinal, transcript.text.clone(), transcript.language.clone())
+        let (kept, withdrawn) = if transcript.text.trim().is_empty() {
+            let mut segments = stack.withdraw_all(MessageKind::TranscriptCancelled);
+            let marker = if segments.is_empty() {
+                blank_message(&conversation, transcript, MessageKind::TranscriptCancelled)
+            } else {
+                segments.remove(0)
+            };
+            store(db, &marker, None)?;
+            (vec![marker], segments)
         } else {
-            (MessageKind::TranscriptCancelled, String::new(), None)
+            self.settle_words(db, &conversation, transcript, stack)?
         };
 
-        conversation_messages::insert_message(
-            db,
-            &StoredMessage {
-                id: id.clone(),
-                conversation_id: conversation.id.clone(),
-                kind,
-                text: None,
-                session_id: Some(transcript.session_id.clone()),
-                language: language.clone(),
-                created_at,
-            },
-        )?;
         conversation.updated_at = now_ms().max(conversation.updated_at);
         conversations::touch_conversation(db, &conversation.id, conversation.updated_at)?;
-
-        events.message_upserted(&ConversationMessage {
-            id,
-            conversation_id: conversation.id.clone(),
-            kind,
-            text,
-            session_id: Some(transcript.session_id.clone()),
-            language,
-            created_at,
-        });
+        for message in kept.iter().chain(&withdrawn) {
+            events.message_upserted(message);
+        }
         events.conversation_updated(&conversation);
         Ok(())
     }
 
-    /// The live message of a conversation still decoding, if there is one.
-    pub(super) fn live_message(&self, id: &ConversationId) -> Option<ConversationMessage> {
+    /**
+     * SOURCE OF TRUTH KEYWORDS: settle_words
+     * WHAT:  A delivered session's stack -> persisted segments (kept) and the
+     *        bubbles a view must drop (withdrawn, empty text).
+     * WHY:   A segment the final text left blank is withdrawn rather than
+     *        stored; if none survive — or the session never decoded live —
+     *        the whole text is kept as one message, so no delivered word is
+     *        ever missing from the conversation.
+     */
+    fn settle_words(
+        &self,
+        db: &Database,
+        conversation: &Conversation,
+        transcript: &LiveTranscript,
+        stack: LiveStack,
+    ) -> AppResult<(Vec<ConversationMessage>, Vec<ConversationMessage>)> {
+        let (spans, mut withdrawn) = if stack.is_empty() {
+            (Vec::new(), Vec::new())
+        } else {
+            stack.settle(&transcript.text)
+        };
+        let mut kept = Vec::new();
+        for (mut message, start, end) in spans {
+            message.kind = MessageKind::TranscriptFinal;
+            if message.text.trim().is_empty() {
+                message.text.clear();
+                withdrawn.push(message);
+                continue;
+            }
+            message.language = transcript.language.clone();
+            let span = TextSpan {
+                start: start as i64,
+                end: end as i64,
+            };
+            store(db, &message, Some(span))?;
+            kept.push(message);
+        }
+        if kept.is_empty() {
+            let mut whole = blank_message(conversation, transcript, MessageKind::TranscriptFinal);
+            whole.text = transcript.text.clone();
+            whole.language = transcript.language.clone();
+            store(db, &whole, None)?;
+            kept.push(whole);
+        }
+        for message in &mut withdrawn {
+            message.kind = MessageKind::TranscriptFinal;
+        }
+        Ok((kept, withdrawn))
+    }
+
+    /// The live messages of a conversation still decoding.
+    pub(super) fn live_messages(&self, id: &ConversationId) -> Vec<ConversationMessage> {
         self.live
             .lock()
             .values()
             .find(|thread| &thread.conversation.id == id)
-            .map(|thread| thread.message.clone())
+            .map(|thread| thread.stack.messages.clone())
+            .unwrap_or_default()
     }
+}
+
+/// A message of the session with no words yet, dated with its conversation.
+fn blank_message(
+    conversation: &Conversation,
+    transcript: &LiveTranscript,
+    kind: MessageKind,
+) -> ConversationMessage {
+    ConversationMessage {
+        id: MessageId::new(),
+        conversation_id: conversation.id.clone(),
+        kind,
+        text: String::new(),
+        session_id: Some(transcript.session_id.clone()),
+        language: None,
+        created_at: conversation.created_at,
+    }
+}
+
+/// Persists a message's row. Never its words: see rule 4.
+fn store(db: &Database, message: &ConversationMessage, span: Option<TextSpan>) -> AppResult<()> {
+    conversation_messages::insert_message(
+        db,
+        &StoredMessage {
+            id: message.id.clone(),
+            conversation_id: message.conversation_id.clone(),
+            kind: message.kind,
+            text: None,
+            session_id: message.session_id.clone(),
+            language: message.language.clone(),
+            created_at: message.created_at,
+            span,
+        },
+    )
 }
 
 /// Writes a new dictation conversation and announces it.
