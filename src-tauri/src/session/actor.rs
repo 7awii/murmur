@@ -88,6 +88,18 @@ pub struct SessionActor {
     was_capturing: bool,
 
     /**
+     * SOURCE OF TRUTH KEYWORDS: pill_visible_edge, pill_show_once
+     * WHAT:  Whether the pill was last told to be visible.
+     * WHY:   Every tick of a recording (10/s) re-emits the state. Telling the
+     *        pill "visible" on each one re-ran the overlay owner's show on the
+     *        main thread — behaviour, level, orderFront — ten times a second
+     *        and flooded the log. The pill is told about EDGES only; a show
+     *        still re-asserts everything, because it is a genuine appearance.
+     * WHERE: Read and written by emit_state.
+     */
+    pill_visible: bool,
+
+    /**
      * SOURCE OF TRUTH KEYWORDS: finalize_started, TotalFinalize
      * WHAT:  When the user pressed stop, held until the text is on screen.
      * WHY:   `TotalFinalize` is labelled "Stop to pasted" and is the headline
@@ -194,6 +206,7 @@ impl SessionActor {
             started_at: None,
             cancel_deadline: None,
             was_capturing: false,
+            pill_visible: false,
             finalize_started: None,
             detected_language: None,
             settings,
@@ -762,10 +775,11 @@ impl SessionActor {
         // stream can never disagree.
         self.ctx.publish_state(state.clone());
         self.ctx.ports.events.session_state_changed(&state);
-        self.ctx
-            .ports
-            .events
-            .set_pill_visible(!matches!(state, SessionState::Idle));
+        let pill_visible = !matches!(state, SessionState::Idle);
+        if pill_visible != self.pill_visible {
+            self.pill_visible = pill_visible;
+            self.ctx.ports.events.set_pill_visible(pill_visible);
+        }
 
         // Audible confirmation. Murmur has no window at the moment the hotkey
         // fires, so for that instant this is the ONLY feedback that it worked.

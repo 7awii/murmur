@@ -736,6 +736,17 @@ mod tests {
             visibility.first() == Some(&true),
             "the pill must appear as soon as the session starts"
         );
+        // Recording ticks every 100ms re-emit the state; each one used to
+        // re-show the pill on the main thread. Only an edge may reach it.
+        assert_eq!(
+            visibility.iter().filter(|shown| **shown).count(),
+            1,
+            "a recording's ticks must produce exactly one show, got {visibility:?}"
+        );
+        assert!(
+            visibility.windows(2).all(|pair| pair[0] != pair[1]),
+            "visibility must only be told about changes, got {visibility:?}"
+        );
 
         let states = harness.events.states.lock().clone();
         assert!(
