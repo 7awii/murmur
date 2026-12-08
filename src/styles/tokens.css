@@ -376,6 +376,12 @@
   --row-height: 56px;
   --row-overscan: 6;
 
+  /* The chat thread (docs/04 §11). Variable-height bubbles, so not DataList. */
+  --chat-bubble-max-width: 85%;
+  --chat-bubble-radius: var(--radius-pill);
+  --chat-stick-threshold: 24px;
+  --chat-composer-height: var(--control-height);
+
   /* The mark: the waveform at rest (docs/04 §12). Never ember — a logo that
    * looks live while nothing is happening is the same lie as a dead toggle. */
   --mark-bar-width: 2px;

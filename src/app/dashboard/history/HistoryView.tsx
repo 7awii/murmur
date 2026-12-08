@@ -10,19 +10,18 @@
  *        results" for a session that exists, which is worse than no search.
  *        The query is debounced by the token rather than fired per keystroke,
  *        because each keystroke is a SQL LIKE across every row. Copying goes
- *        through the copy_text command rather than navigator.clipboard: the web
- *        API needs transient user activation and a permissive CSP, so a copy
- *        triggered by ⏎ on a keyboard-navigated row is exactly the case it
- *        refuses. Rust owns the guarantee, on the same path the paste pipeline
- *        already uses.
+ *        through lib/use-copy-text (the copy_text command, not
+ *        navigator.clipboard): a copy triggered by ⏎ on a keyboard-navigated
+ *        row is exactly the case the web API refuses.
  * WHERE: Rendered by Dashboard.tsx for the registry's "history" route.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Check, Copy, Trash2 } from "lucide-react";
 import { commands, type AppError, type SessionSummary } from "@/lib/bindings";
 import { unwrapCommand } from "@/lib/ipc";
 import { readDurationMs } from "@/lib/motion";
+import { useCopyText } from "@/lib/use-copy-text";
 import { DataList, EmptyState, ErrorSurface, Skeleton } from "@/components/global";
 import type { HotkeyBinding } from "@/lib/bindings";
 import type { DictationMode } from "@/lib/dictation-mode";
@@ -44,28 +43,16 @@ function textOf(session: SessionSummary): string {
 export function HistoryView({ hotkey, mode }: HistoryViewProps) {
   const [input, setInput] = useState("");
   const [query, setQuery] = useState("");
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [exportError, setExportError] = useState<AppError | null>(null);
   const feed = useHistory(query);
-  const copyTimer = useRef(0);
+  const { copiedKey, copy: copyText } = useCopyText();
 
   useEffect(() => {
     const handle = window.setTimeout(() => setQuery(input), readDurationMs("--search-debounce"));
     return () => window.clearTimeout(handle);
   }, [input]);
 
-  useEffect(() => () => window.clearTimeout(copyTimer.current), []);
-
-  const copy = useCallback((session: SessionSummary) => {
-    const text = textOf(session);
-    if (text.length === 0) return;
-    void unwrapCommand(() => commands.copyText({ text })).then((result) => {
-      if (result.status !== "ok") return;
-      setCopiedId(session.id);
-      window.clearTimeout(copyTimer.current);
-      copyTimer.current = window.setTimeout(() => setCopiedId(null), readDurationMs("--feedback-hold"));
-    });
-  }, []);
+  const copy = useCallback((session: SessionSummary) => copyText(session.id, textOf(session)), [copyText]);
 
   const remove = useCallback(
     (session: SessionSummary) => {
@@ -106,7 +93,7 @@ export function HistoryView({ hotkey, mode }: HistoryViewProps) {
               onClick={() => copy(item)}
               className="rounded-input p-1 text-text-secondary transition-colors hover:bg-sunken hover:text-text-primary"
             >
-              {copiedId === item.id ? (
+              {copiedKey === item.id ? (
                 <Check className="size-4 text-success" />
               ) : (
                 <Copy className="size-4" />
