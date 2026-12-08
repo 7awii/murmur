@@ -1,0 +1,21 @@
+<!--
+  SOURCE OF TRUTH KEYWORDS: bubble-window, bubble.html, bubble-entry, overlay-page
+  WHAT:  The bubble overlay document. Loads src/entries/bubble.tsx.
+  WHY:   Its own document so the overlay ships only what it draws. The window
+         is created by src-tauri/src/overlay.rs from its entry in
+         registry/overlays.rs; the body is transparent through
+         styles/global.css so the native glass shows through.
+  WHERE: Opened by the overlay owner.
+-->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Murmur</title>
+  </head>
+  <body data-window="bubble">
+    <div id="root"></div>
+    <script type="module" src="/src/entries/bubble.tsx"></script>
+  </body>
+</html>

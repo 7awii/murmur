@@ -141,7 +141,6 @@ fn apply_window_vibrancy(app: &AppHandle) {
     // cannot afford.
     let window_radius = crate::tray::design_token("--radius-window");
     for (label, material, radius) in [
-        (PILL_WINDOW, NSVisualEffectMaterial::HudWindow, Some(crate::tray::pill_radius())),
         // The rail is its own floating object, so it carries the window radius
         // rather than the pill's. Sidebar material to match the dashboard it
         // hangs beside.
@@ -164,7 +163,6 @@ fn apply_window_vibrancy(app: &AppHandle) {
 
 /// Window labels, matching tauri.conf.json. Typos here fail at runtime.
 pub const DASHBOARD_WINDOW: &str = "dashboard";
-pub const PILL_WINDOW: &str = "pill";
 pub const SIDEBAR_WINDOW: &str = "sidebar";
 pub const ONBOARDING_WINDOW: &str = "onboarding";
 
@@ -237,7 +235,9 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
     tauri::async_runtime::spawn(actor.run(event_rx));
 
     apply_window_vibrancy(app);
-    let_the_pill_float_over_everything(app);
+    // Every floating window the registry declares, created here (main
+    // thread) before the pill is sized. See overlay.rs.
+    crate::overlay::create_overlays(app, &db);
     crate::tray::adopt_pill_tokens(app);
     watch_permissions(app);
     attach_sidebar(app);
@@ -270,6 +270,7 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
     );
     show_first_window(app, &db, &ports, &paths, &state.active_model)?;
     show_dashboard_on_launch(app);
+    show_overlays_on_launch(app);
 
     Ok(())
 }
@@ -1231,6 +1232,32 @@ fn setup_complete(recorded: bool, microphone_granted: bool, model_installed: boo
  *        happens at all.
  * WHERE: Read once at the end of setup.
  */
+/**
+ * SOURCE OF TRUTH KEYWORDS: show_overlays_on_launch, MURMUR_SHOW_OVERLAYS
+ * WHAT:  Shows the overlays named in MURMUR_SHOW_OVERLAYS (comma-separated
+ *        registry labels, e.g. "bubble,chat") at launch.
+ * WHY:   The bubble and chat windows exist before their UIs and triggers do
+ *        (tickets #13, #14); this is how the overlay owner is exercised in the
+ *        meantime, the same way MURMUR_SHOW_DASHBOARD reaches the dashboard.
+ *        Absent the variable, nothing happens at all.
+ * WHERE: The end of setup.
+ */
+fn show_overlays_on_launch(app: &AppHandle) {
+    let Ok(requested) = std::env::var("MURMUR_SHOW_OVERLAYS") else {
+        return;
+    };
+    for label in requested
+        .split(',')
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+    {
+        match crate::registry::overlays::overlay_for_label(label) {
+            Some(def) => crate::overlay::show_overlay(app, def.key),
+            None => tracing::warn!(label, "MURMUR_SHOW_OVERLAYS names no registry overlay"),
+        }
+    }
+}
+
 fn show_dashboard_on_launch(app: &AppHandle) {
     if std::env::var("MURMUR_SHOW_DASHBOARD").is_err() {
         return;
@@ -1304,72 +1331,6 @@ fn on_escape(app: &AppHandle) {
 }
 
 
-/**
- * SOURCE OF TRUTH KEYWORDS: let_the_pill_float_over_everything, spaces,
- *   canJoinAllSpaces, fullScreenAuxiliary, collection_behaviour
- * WHAT:  Makes the pill visible over full-screen apps and on every Space.
- * WHY:   `alwaysOnTop` sets a window LEVEL, which orders windows within a
- *        Space and says nothing about which Spaces a window belongs to. A
- *        full-screen app gets a Space of its own, and by default our pill is
- *        not in it — so dictating into a full-screen editor showed no pill at
- *        all, while swiping back to the desktop revealed it sitting there
- *        faithfully over nothing.
- *
- *        That is a serious failure for this product specifically: the pill is
- *        the ONLY feedback that recording started, the app has no other window
- *        on screen, and full screen is exactly where someone writing prose
- *        works. Silence there reads as the hotkey not firing.
- *
- *        Three behaviours, each load-bearing:
- *          canJoinAllSpaces     — belong to every Space, including a
- *                                 full-screen app's own.
- *          fullScreenAuxiliary  — allowed to sit ABOVE full-screen content
- *                                 rather than being pushed behind it.
- *          stationary           — do not slide with the Spaces swipe
- *                                 animation, which would smear a floating
- *                                 indicator across the transition.
- *
- *        The level is raised to the status-item level as well, which is where
- *        menu-bar overlays live — floating is enough within a Space and is not
- *        reliably above full-screen content.
- *
- *        Deliberately only the pill. The dashboard and onboarding are ordinary
- *        windows and should follow ordinary Space rules; a settings window that
- *        followed you into every full-screen app would be an intrusion.
- * WHERE: Called once by setup, after the windows exist.
- */
-fn let_the_pill_float_over_everything(app: &AppHandle) {
-    #[cfg(target_os = "macos")]
-    {
-        use objc2::rc::Retained;
-        use objc2_app_kit::NSWindow;
-
-        let Some(pill) = app.get_webview_window(PILL_WINDOW) else {
-            return;
-        };
-        let Ok(handle) = pill.ns_window() else {
-            return;
-        };
-
-        // SAFETY: the handle is Tauri's NSWindow for a window that exists, and
-        // this runs on the main thread during setup.
-        unsafe {
-            let Some(window) = Retained::retain(handle as *mut NSWindow) else {
-                return;
-            };
-
-            // One owner, re-asserted on every show: see
-            // tray::pill_collection_behavior.
-            window.setCollectionBehavior(crate::tray::pill_collection_behavior());
-            window.setLevel(crate::tray::PILL_WINDOW_LEVEL);
-        }
-
-        tracing::info!("the pill will follow the user into full-screen apps");
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    let _ = app;
-}
 
 /**
  * SOURCE OF TRUTH KEYWORDS: watch_permissions, permissions_without_restart
@@ -2243,7 +2204,7 @@ mod tests {
     fn window_labels_match_the_configuration() {
         // A typo here fails at runtime, when a window silently does not appear.
         let config = include_str!("../tauri.conf.json");
-        for label in [DASHBOARD_WINDOW, PILL_WINDOW, ONBOARDING_WINDOW] {
+        for label in [DASHBOARD_WINDOW, ONBOARDING_WINDOW] {
             assert!(
                 config.contains(&format!("\"label\": \"{label}\"")),
                 "window `{label}` is not declared in tauri.conf.json"

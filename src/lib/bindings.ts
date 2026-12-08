@@ -197,7 +197,9 @@ export type CapabilityKey =
 /**  A page that exists to say there is nothing to pay for. */
 "BILLING" | 
 /**  Threads of dictations — and later meetings and AI replies. */
-"CONVERSATIONS";
+"CONVERSATIONS" | 
+/**  Floating windows over every app: the pill, the bubble, the chat. */
+"OVERLAYS";
 
 /**
  * 

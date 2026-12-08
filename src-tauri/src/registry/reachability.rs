@@ -270,11 +270,37 @@ fn key_consumption_site(sources: &[Source], constant: &str) -> Option<String> {
         .map(|source| source.path.clone())
 }
 
-/// Resolves a setting to the file that acts on it, by either route.
+/**
+ * SOURCE OF TRUTH KEYWORDS: overlay_position_route
+ * WHAT:  The third route: a setting named as an overlay's `position_setting`
+ *        in registry/overlays.rs is consumed where the overlay owner reads
+ *        `def.position_setting`.
+ * WHY:   The owner reads positions generically through the entry, never by
+ *        constant — that is the point of the registry. Checking for the read
+ *        of the FIELD keeps the test honest: if overlay.rs stopped reading it,
+ *        every position setting would fail here again.
+ */
+fn overlay_position_site(sources: &[Source], key: &str) -> Option<String> {
+    let routed = super::overlays::OVERLAYS
+        .iter()
+        .any(|def| def.position_setting == Some(key));
+    if !routed {
+        return None;
+    }
+    sources
+        .iter()
+        .find(|source| source.body.contains("def.position_setting"))
+        .map(|source| source.path.clone())
+}
+
+/// Resolves a setting to the file that acts on it, by any route.
 fn consumption_site(sources: &[Source], key: &str, constants: &HashMap<String, String>) -> Option<String> {
     let constant = constants.get(key)?;
 
     if let Some(site) = key_consumption_site(sources, constant) {
+        return Some(site);
+    }
+    if let Some(site) = overlay_position_site(sources, key) {
         return Some(site);
     }
 

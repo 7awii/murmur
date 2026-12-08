@@ -54,3 +54,8 @@ pub const LAUNCH_AT_LOGIN: &str = "general.launch_at_login";
 pub const BASELINE_WPM: &str = "general.baseline_wpm";
 pub const CHECK_UPDATES: &str = "general.check_updates";
 pub const ONBOARDING_COMPLETE: &str = "general.onboarding_complete";
+
+// ── Overlays ─────────────────────────────────────────────────────────────
+// Where each draggable overlay was left. Internal: app state, never a control.
+pub const OVERLAY_BUBBLE_POSITION: &str = "overlay.bubble.position";
+pub const OVERLAY_CHAT_POSITION: &str = "overlay.chat.position";

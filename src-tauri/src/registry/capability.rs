@@ -47,6 +47,8 @@ pub enum CapabilityKey {
     Billing,
     /// Threads of dictations — and later meetings and AI replies.
     Conversations,
+    /// Floating windows over every app: the pill, the bubble, the chat.
+    Overlays,
 }
 
 impl CapabilityKey {
@@ -63,6 +65,7 @@ impl CapabilityKey {
             CapabilityKey::Onboarding => "onboarding",
             CapabilityKey::Updates => "updates",
             CapabilityKey::Conversations => "conversations",
+            CapabilityKey::Overlays => "overlays",
         }
     }
 }

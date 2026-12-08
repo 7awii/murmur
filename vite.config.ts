@@ -27,6 +27,9 @@ export default defineConfig(async () => ({
         pill: fileURLToPath(new URL("./pill.html", import.meta.url)),
         onboarding: fileURLToPath(new URL("./onboarding.html", import.meta.url)),
         sidebar: fileURLToPath(new URL("./sidebar.html", import.meta.url)),
+        // Overlays declared in src-tauri/src/registry/overlays.rs.
+        bubble: fileURLToPath(new URL("./bubble.html", import.meta.url)),
+        chat: fileURLToPath(new URL("./chat.html", import.meta.url)),
       },
     },
   },

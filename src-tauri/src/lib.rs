@@ -41,6 +41,7 @@ pub mod session;
 // ── Boundary ─────────────────────────────────────────────────────────────
 pub mod bootstrap;
 pub mod ipc;
+pub mod overlay;
 pub mod tray;
 
 use tauri::Manager;
