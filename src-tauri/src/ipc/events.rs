@@ -1,7 +1,7 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: SessionStateChanged, AudioLevelChanged,
  *   ModelDownloadProgress, OnboardingProgress, emit_state, TypedEvent,
- *   TranscriptUpdated, ConversationUpdated, MessageUpserted
+ *   TranscriptUpdated, ConversationUpdated, MessageUpserted, PillWordsChanged
  * WHAT:  Every event Rust pushes to the frontend, as typed structs.
  * WHY:   Rust owns domain state and PUSHES it. The frontend never polls and
  *        never keeps a second copy — so the pill cannot show a state the
@@ -67,6 +67,26 @@ pub struct TranscriptDelivered {
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct TranscriptUpdated {
     pub transcript: LiveTranscript,
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: PillWordsChanged, pill_words_event, live_words,
+ *   show_live_words, pill_tail
+ * WHAT:  The words the pill should show beside its waveform right now, or None
+ *        when it shows none.
+ * WHY:   Not TranscriptUpdated again. That stream carries every session,
+ *        including the previous recording's tail decodes that overlap the next
+ *        one, and the chat window wants all of it. The pill wants only THIS
+ *        appearance's words, gated by `pill.show_live_words`, and the window's
+ *        width follows the same decision in Rust. Emitting the decision rather
+ *        than re-deriving it in the view keeps one owner for the rule and makes
+ *        the drawn words and the window width impossible to disagree.
+ * WHERE: Emitted by src-tauri/src/pill_words.rs; consumed by
+ *        src/app/pill/Pill.tsx.
+ */
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+pub struct PillWordsChanged {
+    pub words: Option<String>,
 }
 
 /**

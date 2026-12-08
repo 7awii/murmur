@@ -921,6 +921,7 @@ fn watch_settings_for_rebinds(app: &AppHandle) {
     // failed to apply a change.
     apply_launch_at_login(app);
     apply_bubble_visibility(app);
+    crate::pill_words::apply_setting(app);
 
     let handler_app = app.clone();
     SettingsChanged::listen(app, move |event| {
@@ -938,6 +939,9 @@ fn watch_settings_for_rebinds(app: &AppHandle) {
         }
         if touched(keys::BUBBLE_ENABLED) {
             apply_bubble_visibility(&handler_app);
+        }
+        if touched(keys::PILL_SHOW_LIVE_WORDS) {
+            crate::pill_words::apply_setting(&handler_app);
         }
     });
 }

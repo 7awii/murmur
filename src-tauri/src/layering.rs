@@ -49,7 +49,7 @@ const LAYER_ORDER: &[&[&str]] = &[
     // Domain.
     &["conversation", "pipeline", "services", "session"],
     // Boundary: allowed to see everything.
-    &["bootstrap", "ipc", "overlay", "tray"],
+    &["bootstrap", "ipc", "overlay", "pill_words", "tray"],
 ];
 
 /**
