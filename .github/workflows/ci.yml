@@ -22,6 +22,12 @@
 #        pipeline that is red on the day it lands teaches everyone to ignore it.
 #        Adding the gate means reformatting the crate in one commit first, which
 #        is a change worth making on its own and not alongside anything else.
+#
+#        RUNNER FALLBACK: GitHub's Apple silicon runners sometimes have no
+#        capacity — the 0.3 pull request's Rust and release jobs were cancelled
+#        after twenty minutes with "not acquired by Runner". A manual dispatch
+#        can pick macos-15-intel instead, the same fallback release.yml has.
+#        Push and pull_request runs have no inputs and always use macos-15.
 # WHERE: Complements release.yml, which builds and signs on a `v*` tag.
 
 name: CI
@@ -31,6 +37,15 @@ on:
     branches: ["**"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner image (macos-15-intel when Apple silicon capacity is short)"
+        required: false
+        default: macos-15
+        type: choice
+        options:
+          - macos-15
+          - macos-15-intel
 
 # Cancel superseded runs on the same branch: the newest push is the one that
 # matters, and a queue of stale builds hides the result that counts.
@@ -47,7 +62,7 @@ jobs:
     # macOS because the crate is macOS-only: it links CoreGraphics, AppKit and
     # Carbon, and the adapters do not compile anywhere else. A linux runner
     # would be cheaper and would not build.
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -84,7 +99,7 @@ jobs:
 
   frontend:
     name: Frontend — typecheck and build
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -107,7 +122,7 @@ jobs:
 
   bundle:
     name: Release build
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
 
