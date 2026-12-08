@@ -1,7 +1,8 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: SessionStateChanged, AudioLevelChanged,
  *   ModelDownloadProgress, OnboardingProgress, emit_state, TypedEvent,
- *   TranscriptUpdated, ConversationUpdated, MessageUpserted, PillWordsChanged
+ *   TranscriptUpdated, ConversationUpdated, MessageUpserted, PillWordsChanged,
+ *   EngineStateChanged
  * WHAT:  Every event Rust pushes to the frontend, as typed structs.
  * WHY:   Rust owns domain state and PUSHES it. The frontend never polls and
  *        never keeps a second copy — so the pill cannot show a state the
@@ -161,6 +162,20 @@ pub struct ModelDownloadProgress {
  * WHERE: Emitted by adapters/http_models/store.rs through the EventSink port;
  *        consumed by the model manager and onboarding.
  */
+/**
+ * SOURCE OF TRUTH KEYWORDS: EngineStateChanged, engine_state_event, warming_up
+ * WHAT:  The transcription engine became Loading, Ready or Failed.
+ * WHY:   Pushed rather than polled (CLAUDE.md §7). The pill already learns
+ *        "warming" through SessionState; this is for every surface that has
+ *        to say whether dictation will transcribe at all — onboarding, Settings.
+ * WHERE: Emitted by adapters/events.rs for EventSink::engine_state_changed;
+ *        first paint reads get_engine_state.
+ */
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+pub struct EngineStateChanged {
+    pub state: crate::types::EngineState,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct ModelStateChanged {
     pub model_id: ModelId,

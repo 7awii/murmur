@@ -18,13 +18,13 @@ use tauri::AppHandle;
 use tauri_specta::Event;
 
 use crate::ipc::events::{
-    AudioLevelChanged, ConversationUpdated, MessageUpserted, ModelDownloadProgress,
-    ModelStateChanged, SessionStateChanged, TranscriptDelivered, TranscriptUpdated,
+    AudioLevelChanged, ConversationUpdated, EngineStateChanged, MessageUpserted,
+    ModelDownloadProgress, ModelStateChanged, SessionStateChanged, TranscriptDelivered, TranscriptUpdated,
 };
 use crate::ports::events::EventSink;
 use crate::types::{
-    AudioLevel, Conversation, ConversationMessage, DownloadProgress, LiveTranscript, ModelId,
-    ModelState, SessionState,
+    AudioLevel, Conversation, ConversationMessage, DownloadProgress, EngineState, LiveTranscript,
+    ModelId, ModelState, SessionState,
 };
 
 pub struct TauriEventSink {
@@ -122,6 +122,16 @@ impl EventSink for TauriEventSink {
     fn model_state_changed(&self, model_id: ModelId, state: ModelState) {
         if let Err(err) = (ModelStateChanged { model_id, state }).emit(&self.app) {
             tracing::warn!(error = %err, "could not emit model state");
+        }
+    }
+
+    fn engine_state_changed(&self, state: &EngineState) {
+        if let Err(err) = (EngineStateChanged {
+            state: state.clone(),
+        })
+        .emit(&self.app)
+        {
+            tracing::warn!(error = %err, "could not emit engine state");
         }
     }
 }

@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: AsrWorker, WorkItem, DecodeResult, spawn,
- *   submit, shutdown, QUEUE_DEPTH, MIN_LOCK_SPEECH_MS, language_lock
+ *   submit, offer, Offered, shutdown, QUEUE_DEPTH, MIN_LOCK_SPEECH_MS, language_lock
  * WHAT:  The dedicated inference thread. Chunks go in over a bounded queue,
  *        decoded segments come out over a channel.
  * WHY:   Two rules, and both are absolute:
@@ -92,6 +92,13 @@ pub struct DecodeResult {
      * re-deriving it from segments, so the two can never disagree.
      */
     pub language_lock: Option<LanguageCode>,
+}
+
+/// What happened to an `AsrWorker::offer`. A full queue returns the work.
+pub enum Offered {
+    Queued,
+    Full(AudioChunk, TranscribeRequest, SessionId),
+    Gone,
 }
 
 /**
@@ -269,6 +276,41 @@ impl AsrWorker {
             Err(TrySendError::Disconnected(_)) => {
                 tracing::error!("ASR worker is gone");
                 false
+            }
+        }
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: offer, Offered, held_audio_drain
+     * WHAT:  Queues a chunk if there is room, and HANDS IT BACK if there is not.
+     * WHY:   For audio held during warm-up. `submit` drops on a full queue,
+     *        which is right for live audio that will be followed by more, and
+     *        wrong for a backlog of the user's first words: releasing a dozen
+     *        held chunks into a queue three deep would lose nine of them. The
+     *        caller keeps what comes back and offers it again when a decode
+     *        frees a slot. Never blocks.
+     * WHERE: session/warmup.rs, via SessionActor::release_held.
+     */
+    pub fn offer(
+        &self,
+        chunk: AudioChunk,
+        request: TranscribeRequest,
+        session_id: SessionId,
+    ) -> Offered {
+        match self.sender.try_send(WorkItem::Decode {
+            chunk,
+            request,
+            session_id,
+        }) {
+            Ok(()) => Offered::Queued,
+            Err(TrySendError::Full(WorkItem::Decode {
+                chunk,
+                request,
+                session_id,
+            })) => Offered::Full(chunk, request, session_id),
+            Err(TrySendError::Full(WorkItem::Shutdown)) | Err(TrySendError::Disconnected(_)) => {
+                tracing::error!("ASR worker is gone");
+                Offered::Gone
             }
         }
     }

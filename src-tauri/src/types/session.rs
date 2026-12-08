@@ -1,7 +1,7 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: SessionId, SessionState, SessionOutcome,
  *   DeliveryKind, RecordingMode, SessionSummary, CancelPending, Finalizing,
- *   Delivered, is_capturing, is_terminal
+ *   Delivered, is_capturing, is_terminal, warming
  * WHAT:  The vocabulary of one recording session — its identity, its live
  *        state, how it ended, and the row shape History reads back.
  * WHY:   Live state and persisted outcome are deliberately two different types.
@@ -79,6 +79,13 @@ pub enum SessionState {
     Recording {
         #[specta(type = TsNumber)]
         elapsed_ms: u64,
+        /**
+         * SOURCE OF TRUTH KEYWORDS: warming, warming_up, queued_first_press
+         * The engine is still loading. Audio IS being captured and kept — the
+         * actor holds closed chunks until the engine is ready, then decodes
+         * them in order — so the pill says "warming up", not "try again".
+         */
+        warming: bool,
     },
     /// Escape armed. Audio is STILL being captured — nothing is torn down —
     /// which is what makes a second Escape resume with no gap.

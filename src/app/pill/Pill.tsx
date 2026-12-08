@@ -1,7 +1,7 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: Pill, PillBody, SessionState, sessionStateChanged,
  *   VisibleState, StateTone, pill-width, pill-width-failed, window-is-the-pill,
- *   pillWordsChanged, LiveWords, pill-width-words
+ *   pillWordsChanged, LiveWords, pill-width-words, warming, warming-up
  * WHAT:  The overlay. Renders the current SessionState and nothing else — dot,
  *        waveform or countdown ring, the elapsed timer, or a failure sentence —
  *        plus, while recording, the live words Rust chose for this appearance.
@@ -53,6 +53,7 @@ import { cn } from "@/lib/utils";
 import {
   CountdownLine,
   GlassPanel,
+  isWarming,
   LiveWaveform,
   LiveWords,
   StateDot,
@@ -84,6 +85,7 @@ type VisibleState = Exclude<SessionState, { kind: "IDLE" }>;
  */
 const TONE_TINT: Readonly<Record<StateTone, string>> = {
   ink: "bg-transparent",
+  warming: "bg-transparent",
   danger: "bg-danger-soft",
 };
 
@@ -208,17 +210,24 @@ function PillBody({
 
   switch (state.kind) {
     case "ARMING":
-    case "RECORDING":
+    case "RECORDING": {
       // No words yet: the pill exactly as it always was. With words, a short
       // waveform keeps the "listening" signal and the words take the room.
+      // Warming (engine still loading, audio kept) is the same shape, quieter:
+      // the waveform still moves, because it IS listening — docs/04 §7.
+      const ink = isWarming(state) ? "text-text-secondary" : "text-text-primary";
       return words ? (
         <>
-          <LiveWaveform bars={readNumberToken("--pill-words-waveform-bars")} className="shrink-0 text-text-primary" />
+          <LiveWaveform bars={readNumberToken("--pill-words-waveform-bars")} className={cn("shrink-0", ink)} />
           <LiveWords text={words} className="flex-1 text-label text-text-primary" />
         </>
       ) : (
-        <LiveWaveform className="min-w-0 flex-1 justify-center text-text-primary" />
+        <>
+          <LiveWaveform className={cn("min-w-0 flex-1 justify-center", ink)} />
+          {isWarming(state) ? <span className="sr-only">Warming up. Keep talking; your words are kept.</span> : null}
+        </>
       );
+    }
     case "CANCEL_PENDING":
       // Unreachable while showLine covers it; kept so the switch is total.
       return <span className="flex-1" />;

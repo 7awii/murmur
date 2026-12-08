@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: AppState, CommandContext, Ports, SessionHandle,
- *   InflightGuard, correlation_id, conversations
+ *   InflightGuard, correlation_id, conversations, engine_state
  * WHAT:  The application state every IPC command is handed, and the guard that
  *        makes a capability non-reentrant.
  * WHY:   Ports are held as trait objects rather than concrete adapters, so the
@@ -30,9 +30,10 @@ use crate::ports::{
     TranscriptionEngine,
 };
 use crate::registry::CapabilityKey;
+use crate::session::engine_state::EngineAnnouncer;
 use crate::session::live_transcript::LiveText;
 use crate::session::SessionEvent;
-use crate::types::{ModelId, SessionState};
+use crate::types::{EngineState, ModelId, SessionState};
 
 /**
  * SOURCE OF TRUTH KEYWORDS: Ports
@@ -155,6 +156,8 @@ pub struct AppState {
     inflight: Arc<Mutex<HashSet<CapabilityKey>>>,
     /// Last state the actor published. See `current_state`.
     published_state: Arc<Mutex<SessionState>>,
+    /// Last engine state announced. See `current_engine_state`.
+    engine_state: Arc<Mutex<EngineState>>,
     /**
      * SOURCE OF TRUTH KEYWORDS: active_model, loaded_model
      * WHAT:  The model the engine loaded at this launch.
@@ -184,13 +187,26 @@ impl AppState {
             active_model,
             paths,
             db,
-            ports,
             session,
             app,
             inflight: Arc::new(Mutex::new(HashSet::new())),
             published_state: Arc::new(Mutex::new(SessionState::Idle)),
+            engine_state: Arc::new(Mutex::new(EngineState::assume(ports.engine.is_ready()))),
             conversations: Arc::new(ConversationFeed::new()),
+            ports,
         }
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: current_engine_state, get_engine_state
+     * WHAT:  The last engine state session/engine_state.rs announced.
+     * WHY:   A read-through cache for first paint, exactly like
+     *        `current_state`: the announcement writes it in the same step it
+     *        emits EngineStateChanged, and nothing else writes it.
+     * WHERE: Read by the get_engine_state command.
+     */
+    pub fn current_engine_state(&self) -> EngineState {
+        self.engine_state.lock().clone()
     }
 
     /**
@@ -226,6 +242,7 @@ impl AppState {
             ports: self.ports.clone(),
             session: self.session.clone(),
             published_state: Arc::clone(&self.published_state),
+            engine_state: Arc::clone(&self.engine_state),
             conversations: Arc::clone(&self.conversations),
         }
     }
@@ -286,6 +303,7 @@ pub struct SessionContext {
     pub ports: Ports,
     pub session: SessionHandle,
     published_state: Arc<Mutex<SessionState>>,
+    engine_state: Arc<Mutex<EngineState>>,
     pub conversations: Arc<ConversationFeed>,
 }
 
@@ -294,10 +312,11 @@ impl SessionContext {
     pub fn new(db: Database, ports: Ports, session: SessionHandle) -> Self {
         Self {
             db,
-            ports,
             session,
             published_state: Arc::new(Mutex::new(SessionState::Idle)),
+            engine_state: Arc::new(Mutex::new(EngineState::assume(ports.engine.is_ready()))),
             conversations: Arc::new(ConversationFeed::new()),
+            ports,
         }
     }
 
@@ -307,6 +326,24 @@ impl SessionContext {
 
     pub fn publish_state(&self, state: SessionState) {
         *self.published_state.lock() = state;
+    }
+
+    /// The engine state last announced. Shares AppState's Arc.
+    pub fn current_engine_state(&self) -> EngineState {
+        self.engine_state.lock().clone()
+    }
+
+    /// The view session/engine_state.rs announces through, built here so the
+    /// domain never has to import this file to get it. It is the only writer
+    /// of the engine-state cache.
+    pub fn engine_announcer(&self) -> EngineAnnouncer {
+        let session = self.session.clone();
+        EngineAnnouncer {
+            engine: Arc::clone(&self.ports.engine),
+            events: Arc::clone(&self.ports.events),
+            cache: Arc::clone(&self.engine_state),
+            notify: Arc::new(move |event| session.try_send(event)),
+        }
     }
 
     /// The borrowed view session/live_transcript.rs needs, built here so the

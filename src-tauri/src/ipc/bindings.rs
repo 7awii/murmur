@@ -72,6 +72,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::dictionary::delete_dictionary_entry,
             // Engine capabilities and the language picker
             commands::engine::get_engine_capabilities,
+            commands::engine::get_engine_state,
             commands::engine::list_languages,
             commands::engine::copy_text,
             // Models
@@ -105,6 +106,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             events::AudioLevelChanged,
             events::ModelDownloadProgress,
             events::ModelStateChanged,
+            events::EngineStateChanged,
             events::OnboardingProgress,
             events::SettingsChanged,
             events::UpdateAvailable,

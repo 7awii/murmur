@@ -46,6 +46,7 @@ export const commands = {
 	updateDictionaryEntry: (input: UpdateDictionaryEntryInput) => typedError<null, AppError>(__TAURI_INVOKE("update_dictionary_entry", { input })),
 	deleteDictionaryEntry: (input: DeleteDictionaryEntryInput) => typedError<null, AppError>(__TAURI_INVOKE("delete_dictionary_entry", { input })),
 	getEngineCapabilities: () => typedError<EngineCapabilities, AppError>(__TAURI_INVOKE("get_engine_capabilities")),
+	getEngineState: () => typedError<EngineState, AppError>(__TAURI_INVOKE("get_engine_state")),
 	listLanguages: () => typedError<LanguageOption[], AppError>(__TAURI_INVOKE("list_languages")),
 	copyText: (input: CopyTextInput) => typedError<null, AppError>(__TAURI_INVOKE("copy_text", { input })),
 	listModels: () => typedError<ModelReport[], AppError>(__TAURI_INVOKE("list_models")),
@@ -114,6 +115,7 @@ export const commands = {
 export const events = {
 	audioLevelChanged: makeEvent<AudioLevelChanged>("audio-level-changed"),
 	conversationUpdated: makeEvent<ConversationUpdated>("conversation-updated"),
+	engineStateChanged: makeEvent<EngineStateChanged>("engine-state-changed"),
 	messageUpserted: makeEvent<MessageUpserted>("message-upserted"),
 	modelDownloadProgress: makeEvent<ModelDownloadProgress>("model-download-progress"),
 	modelStateChanged: makeEvent<ModelStateChanged>("model-state-changed"),
@@ -507,6 +509,46 @@ export type EngineFeature =
 
 export type EngineId = string;
 
+export type EngineState = 
+/**
+ *  The model is loading or being verified. Recording still works; decoding
+ *  waits.
+ */
+{ kind: "LOADING" } | 
+/**  `prepare` succeeded. Chunks may be decoded. */
+{ kind: "READY" } | 
+/**
+ *  The engine cannot decode — no model on disk, a corrupt file, a load
+ *  error. Carries the reason exactly as the failure produced it.
+ */
+{ kind: "FAILED"; code: ErrorCode; message: string };
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ModelStateChanged
+ *  * WHAT:  A model's state changed — typically the flip from Verifying to Ready.
+ *  * WHY:   The state a model is in is decided in three places that are nowhere
+ *  *        near the UI: a hash completing on the background prepare thread, a
+ *  *        download installing, and a removal. `list_models` is a fetch-once, so
+ *  *        without this the model manager renders whatever was true when it
+ *  *        mounted and never learns otherwise.
+ *  * WHERE: Emitted by adapters/http_models/store.rs through the EventSink port;
+ *  *        consumed by the model manager and onboarding.
+ *  
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: EngineStateChanged, engine_state_event, warming_up
+ *  * WHAT:  The transcription engine became Loading, Ready or Failed.
+ *  * WHY:   Pushed rather than polled (CLAUDE.md §7). The pill already learns
+ *  *        "warming" through SessionState; this is for every surface that has
+ *  *        to say whether dictation will transcribe at all — onboarding, Settings.
+ *  * WHERE: Emitted by adapters/events.rs for EventSink::engine_state_changed;
+ *  *        first paint reads get_engine_state.
+ *  
+ */
+export type EngineStateChanged = {
+	state: EngineState,
+};
+
 /**
  * 
  *  * SOURCE OF TRUTH KEYWORDS: ErrorAction
@@ -879,19 +921,6 @@ export type ModelState = { kind: "NOT_DOWNLOADED" } | { kind: "DOWNLOADING"; rec
  */
 { kind: "OPTIMIZING" } | { kind: "READY" } | { kind: "FAILED"; message: string };
 
-/**
- * 
- *  * SOURCE OF TRUTH KEYWORDS: ModelStateChanged
- *  * WHAT:  A model's state changed — typically the flip from Verifying to Ready.
- *  * WHY:   The state a model is in is decided in three places that are nowhere
- *  *        near the UI: a hash completing on the background prepare thread, a
- *  *        download installing, and a removal. `list_models` is a fetch-once, so
- *  *        without this the model manager renders whatever was true when it
- *  *        mounted and never learns otherwise.
- *  * WHERE: Emitted by adapters/http_models/store.rs through the EventSink port;
- *  *        consumed by the model manager and onboarding.
- *  
- */
 export type ModelStateChanged = {
 	model_id: ModelId,
 	state: ModelState,
@@ -1102,7 +1131,16 @@ export type SessionState =
 /**  Nothing is happening. The pill is not on screen. */
 { kind: "IDLE" } | 
 /**  Permission preflight passed, the device is opening. Sub-100ms normally. */
-{ kind: "ARMING" } | { kind: "RECORDING"; elapsed_ms: number } | 
+{ kind: "ARMING" } | { kind: "RECORDING"; elapsed_ms: number; 
+/**
+ * 
+ *          * SOURCE OF TRUTH KEYWORDS: warming, warming_up, queued_first_press
+ *          * The engine is still loading. Audio IS being captured and kept — the
+ *          * actor holds closed chunks until the engine is ready, then decodes
+ *          * them in order — so the pill says "warming up", not "try again".
+ *          
+ */
+warming: boolean } | 
 /**
  *  Escape armed. Audio is STILL being captured — nothing is torn down —
  *  which is what makes a second Escape resume with no gap.
