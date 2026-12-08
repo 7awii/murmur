@@ -124,7 +124,7 @@ pub fn synthesise_speech_with_voice(
 
 /**
  * SOURCE OF TRUTH KEYWORDS: shared_engine, TEST_ENGINE, ENGINE_LOCK,
- *   live_model_path, with_engine
+ *   live_model_path, with_engine, LIVE_MODEL_ENV, MURMUR_LIVE_MODEL
  * WHAT:  ONE Whisper engine shared by every test in the binary, plus the lock
  *        that serialises access to it.
  * WHY:   Two separate reasons, and the second one is not an optimisation:
@@ -194,8 +194,17 @@ extern "C" fn release_engine_at_exit() {
     drop(taken);
 }
 
-/// The default model, if it has been downloaded. `None` means skip.
+/// Names a model file to run the live tests against instead of the installed
+/// large model — how a model is benchmarked without touching the user's app
+/// data (e.g. `MURMUR_LIVE_MODEL=/tmp/m/ggml-medium-q5_0.bin cargo test ...`).
+pub const LIVE_MODEL_ENV: &str = "MURMUR_LIVE_MODEL";
+
+/// The model the live tests run: `LIVE_MODEL_ENV` if set, else the installed
+/// large model. `None` means skip.
 pub fn live_model_path() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os(LIVE_MODEL_ENV).map(PathBuf::from) {
+        return path.is_file().then_some(path);
+    }
     let paths = AppPaths::resolve().ok()?;
     let path = paths.model_file("large-v3-turbo-q5_0");
     path.is_file().then_some(path)
