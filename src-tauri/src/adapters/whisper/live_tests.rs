@@ -479,7 +479,7 @@
 
         // 1. Auto-detect.
         let auto = engine
-            .transcribe(&chunk, &TranscribeRequest { language: LanguageHint::Auto, prompt: None })
+            .transcribe(&chunk, &TranscribeRequest { language: LanguageHint::Auto, ..TranscribeRequest::default() })
             .expect("auto decode");
         let auto_text: String = auto.iter().map(|s| s.text.as_str()).collect();
         let auto_lang = auto.first().and_then(|s| s.language.clone());
@@ -489,7 +489,7 @@
         let pinned = engine
             .transcribe(&chunk, &TranscribeRequest {
                 language: LanguageHint::Pinned { language: LanguageCode("ar".into()) },
-                prompt: None,
+                ..TranscribeRequest::default()
             })
             .expect("pinned decode");
         let pinned_text: String = pinned.iter().map(|s| s.text.as_str()).collect();
@@ -498,6 +498,60 @@
         let has_arabic = |s: &str| s.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
         assert!(has_arabic(&pinned_text), "pinning to Arabic must return Arabic script, got {pinned_text:?}");
         assert!(has_arabic(&auto_text), "auto-detect must return Arabic script, got {auto_text:?}");
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: arabic_translates_to_english, translate_task,
+     *   source_language_kept
+     * WHAT:  Arabic speech with output = Translate to English, auto-detected
+     *        among [ar, en], must come back as English text while the segments
+     *        still report Arabic as the language spoken — or, on a model that
+     *        cannot translate (large-v3-turbo), stay Arabic.
+     * WHY:   Ticket #28. Two separate promises: the text is English (whisper's
+     *        translate task actually ran), and the SOURCE language survives for
+     *        the per-recording lock and the stats breakdown. Detection is
+     *        restricted to the user's set the way a bilingual user runs it.
+     * WHERE: Guards params.rs set_translate and engine.rs's text_language split.
+     */
+    #[test]
+    fn arabic_translates_to_english_and_reports_arabic_as_spoken() {
+        let _guard = crate::testing::engine_lock();
+        let Some(engine) = crate::testing::shared_engine() else {
+            eprintln!("skipped: no model");
+            return;
+        };
+        let Some(samples) = crate::testing::synthesise_speech_with_voice(
+            "مرحبا، هذا اختبار للنظام باللغة العربية. أتمنى أن يعمل بشكل صحيح.",
+            "arabic",
+            Some("Majed"),
+        ) else {
+            eprintln!("skipped: no Arabic voice installed");
+            return;
+        };
+        let end_ms = (samples.len() as u64 * 1000) / u64::from(TARGET_SAMPLE_RATE);
+        let chunk = AudioChunk { samples, start_ms: 0, end_ms, kind: ChunkKind::Tail, speech_ms: end_ms };
+
+        let request = TranscribeRequest {
+            output: crate::types::TranscriptOutput::English,
+            ..among(&["ar", "en"])
+        };
+        let segments = engine.transcribe(&chunk, &request).expect("translate decode");
+        let text: String = segments.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
+        let spoken = segments.first().and_then(|s| s.language.clone());
+        eprintln!("TRANSLATE spoken={spoken:?} text={text:?}");
+
+        assert_eq!(spoken, Some(LanguageCode("ar".into())), "segments must report the SOURCE language");
+        if !engine.capabilities().has(crate::types::EngineFeature::Translate) {
+            // large-v3-turbo: the request is ignored, never half-honoured.
+            assert!(has_arabic(&text), "a model that cannot translate keeps the original, got {text:?}");
+            eprintln!("model cannot translate; rerun with MURMUR_LIVE_MODEL=<small|medium> for the English check");
+            return;
+        }
+        assert!(!has_arabic(&text), "translated text must not be Arabic script, got {text:?}");
+        assert!(
+            text.split_whitespace().filter(|w| w.chars().any(|c| c.is_ascii_alphabetic())).count() >= 3,
+            "translation must produce English words, got {text:?}"
+        );
     }
 
     /// The detection log line (share, margin, settled) on the test output, so
@@ -514,7 +568,7 @@
             language: LanguageHint::AutoAmong {
                 languages: codes.iter().map(|code| LanguageCode((*code).into())).collect(),
             },
-            prompt: None,
+            ..TranscribeRequest::default()
         }
     }
 

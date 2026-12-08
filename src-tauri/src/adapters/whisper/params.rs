@@ -211,7 +211,8 @@ unsafe extern "C" {
 /**
  * SOURCE OF TRUTH KEYWORDS: build_full_params
  * WHAT:  Every whisper parameter from docs/03 §2.2, plus the profile-dependent
- *        `audio_ctx` and the optional vocabulary prompt.
+ *        `audio_ctx`, the optional vocabulary prompt and the user's translate
+ *        choice.
  * WHY:   One function so the table has exactly one implementation — a parameter
  *        set assembled at two call sites is a parameter set that disagrees with
  *        itself the first time one is edited. `language` is borrowed for `'a`
@@ -223,6 +224,7 @@ pub fn build_full_params<'a>(
     sample_count: usize,
     language: Option<&'a str>,
     prompt: Option<&str>,
+    translate: bool,
     n_threads: c_int,
 ) -> FullParams<'a, 'a> {
     // Greedy with best_of = 1: temperature is pinned to 0.0, so sampling more
@@ -231,9 +233,11 @@ pub fn build_full_params<'a>(
 
     params.set_n_threads(n_threads);
 
-    // Never translate. The default bites here: with translate on, every
-    // language silently becomes English and the multilingual product is gone.
-    params.set_translate(false);
+    // Off unless the user chose "Translate to English" (transcription.output).
+    // Never hard-coded on: with translate on, every language silently becomes
+    // English and the multilingual product is gone. `language` stays the
+    // SOURCE language either way — the translate task needs it to decode.
+    params.set_translate(translate);
 
     // NEVER set detect_language here, in either arm. whisper-rs documents it as
     // "the same effect as setting the language to auto or None". In whisper.cpp
@@ -407,11 +411,14 @@ mod tests {
         );
     }
 
-    /// `translate` must stay off: on, every language comes back as English.
+    /// `translate` follows the user's output choice and is never hard-coded:
+    /// pinned to `true`, every language comes back as English; pinned to
+    /// `false`, the Translate to English setting silently does nothing.
     #[test]
-    fn translation_is_never_enabled() {
+    fn translation_follows_the_output_setting_and_is_never_hard_coded() {
         let source = include_str!("params.rs");
-        assert!(source.contains("set_translate(false)"));
+        assert!(source.contains(&["set_translate(", "translate)"].concat()));
         assert!(!source.contains(&["set_translate(", "true)"].concat()));
+        assert!(!source.contains(&["set_translate(", "false)"].concat()));
     }
 }

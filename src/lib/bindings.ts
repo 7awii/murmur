@@ -500,7 +500,9 @@ export type EngineFeature =
  */
 "INITIAL_PROMPT" | 
 /**  Runs with no network access at all. */
-"OFFLINE";
+"OFFLINE" | 
+/**  Can decode any supported language straight into English text. */
+"TRANSLATE";
 
 export type EngineId = string;
 
