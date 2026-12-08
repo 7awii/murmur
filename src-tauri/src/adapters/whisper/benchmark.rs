@@ -113,6 +113,7 @@ pub fn measure_realtime_factor(
         warmup.len(),
         Some("en"),
         None,
+        false,
         n_threads,
     );
     state.full(warmup_params, &warmup).map_err(|err| {
@@ -129,6 +130,7 @@ pub fn measure_realtime_factor(
         probe.len(),
         Some("en"),
         None,
+        false,
         n_threads,
     );
 

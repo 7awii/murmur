@@ -406,6 +406,12 @@ impl SessionActor {
         // and so the app that had focus when the hotkey fired is the one whose
         // profile applies.
         self.settings = SessionSettings::load_for_app(&self.ctx.db, app_bundle_id.as_deref());
+        // Translate to English only when the loaded model can, so a model
+        // switch cannot leave English rules running over untranslated text.
+        self.settings.output = self
+            .settings
+            .output
+            .supported_by(&self.ctx.ports.engine.capabilities());
         self.machine.set_cancel_countdown_ms(self.settings.cancel_countdown_ms);
         self.machine
             .set_discard_on_escape(self.settings.discard_on_escape);
@@ -917,6 +923,7 @@ impl SessionActor {
         TranscribeRequest {
             language,
             prompt: self.prompt(),
+            output: self.settings.output,
         }
     }
 

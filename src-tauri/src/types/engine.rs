@@ -87,6 +87,8 @@ pub enum EngineFeature {
     InitialPrompt,
     /// Runs with no network access at all.
     Offline,
+    /// Can decode any supported language straight into English text.
+    Translate,
 }
 
 /**
