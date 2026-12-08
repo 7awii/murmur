@@ -17,6 +17,7 @@ pub mod engine;
 pub mod language;
 pub mod metrics;
 pub mod numeric;
+pub mod overlay;
 pub mod session;
 pub mod settings;
 pub mod transcript;
@@ -35,6 +36,7 @@ pub use engine::{
 pub use metrics::{
     ActivityDay, LanguageCount, LatencyStage, LatencySummary, MetricSample, StatsSummary,
 };
+pub use overlay::{OverlayAnchor, OverlayKey, OverlayMaterial, OverlayPosition, ScreenArea};
 pub use session::{
     DeliveryKind, RecordingMode, SessionId, SessionOutcome, SessionState, SessionSummary,
 };
