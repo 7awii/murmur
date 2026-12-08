@@ -29,6 +29,7 @@ use crate::ports::{
     TranscriptionEngine,
 };
 use crate::registry::CapabilityKey;
+use crate::session::live_transcript::LiveText;
 use crate::session::SessionEvent;
 use crate::types::{ModelId, SessionState};
 
@@ -298,6 +299,16 @@ impl SessionContext {
 
     pub fn publish_state(&self, state: SessionState) {
         *self.published_state.lock() = state;
+    }
+
+    /// The borrowed view session/live_transcript.rs needs, built here so the
+    /// domain never has to import this file to get it.
+    pub fn live_text(&self) -> LiveText<'_> {
+        LiveText {
+            db: &self.db,
+            enhancer: self.ports.enhancer.as_ref(),
+            events: self.ports.events.as_ref(),
+        }
     }
 }
 

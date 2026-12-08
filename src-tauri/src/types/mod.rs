@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: types, AudioChunk, SessionState, TranscriptSegment,
- *   EngineCapabilities, SettingValue, LatencyStage, DictionaryEntry
+ *   EngineCapabilities, SettingValue, LatencyStage, DictionaryEntry, LiveTranscript
  * WHAT:  Barrel for every shared type in the backend.
  * WHY:   One import path, and one place to look before writing a new type. The
  *        rule that types live only here is what keeps a second, subtly
@@ -35,4 +35,4 @@ pub use session::{
 pub use settings::{
     ChoiceSource, HotkeyBinding, KeyModifier, SettingChoice, SettingKind, SettingValue,
 };
-pub use transcript::{LanguageCode, LanguageHint, Transcript, TranscriptSegment};
+pub use transcript::{LanguageCode, LanguageHint, LiveTranscript, Transcript, TranscriptSegment};

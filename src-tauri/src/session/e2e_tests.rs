@@ -42,7 +42,8 @@ use crate::ports::events::EventSink;
 use crate::ports::injector::{FrontmostApp, InjectionOutcome, InjectionRequest, TextInjector};
 use crate::ports::permissions::{OsPermission, PermissionProvider, PermissionState};
 use crate::types::{
-    AudioLevel, DeliveryKind, DeviceInfo, DownloadProgress, SessionState, TARGET_SAMPLE_RATE,
+    AudioLevel, DeliveryKind, DeviceInfo, DownloadProgress, LiveTranscript, SessionState,
+    TARGET_SAMPLE_RATE,
 };
 
 use super::actor::SessionActor;
@@ -156,11 +157,17 @@ struct RecordingEventSink {
     deliveries: Mutex<Vec<(u32, crate::types::DeliveryKind)>>,
     states: Mutex<Vec<SessionState>>,
     pill_visible: Mutex<Vec<bool>>,
+    /// Every live-transcript event, in emission order.
+    transcripts: Mutex<Vec<LiveTranscript>>,
 }
 
 impl EventSink for RecordingEventSink {
     fn transcript_delivered(&self, word_count: u32, delivery: crate::types::DeliveryKind) {
         self.deliveries.lock().push((word_count, delivery));
+    }
+
+    fn transcript_updated(&self, transcript: &LiveTranscript) {
+        self.transcripts.lock().push(transcript.clone());
     }
 
     fn session_state_changed(&self, state: &SessionState) {
@@ -395,6 +402,9 @@ async fn await_delivery(harness: &Harness) {
 
 /// Timing tests with a fake engine slower than speech. See its header.
 mod slow_engine;
+
+/// The live-transcript event stream, driven by the scripted slow engine.
+mod live_transcript;
 
 #[cfg(test)]
 mod tests {
