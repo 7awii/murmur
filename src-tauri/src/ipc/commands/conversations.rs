@@ -1,12 +1,13 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: list_conversations, get_conversation,
  *   list_conversation_page, ListConversationsInput, ConversationIdInput,
- *   ConversationPageInput
+ *   ConversationPageInput, correct_message, CorrectMessageInput
  * WHAT:  Reading conversations: the list, newest-updated first, one thread,
- *        and pages of the continuous feed of every dictation.
- * WHY:   Read-only and concurrent. Everything that changes a conversation
+ *        and pages of the continuous feed of every dictation — plus fixing a
+ *        word of a finished message.
+ * WHY:   Reads are concurrent. Everything that changes a conversation
  *        arrives as ConversationUpdated / MessageUpserted, so a view fetches
- *        once on mount and then follows the events.
+ *        once on mount and then follows the events — a correction included.
  * WHERE: Consumed by src/lib/use-conversations.ts.
  */
 
@@ -19,7 +20,8 @@ use crate::registry::CapabilityKey;
 use crate::services::conversations;
 use crate::types::numeric::TsNumber;
 use crate::types::{
-    Conversation, ConversationCursor, ConversationId, ConversationPage, ConversationThread,
+    Conversation, ConversationCursor, ConversationId, ConversationMessage, ConversationPage,
+    ConversationThread, MessageId,
 };
 
 /// Bounded so a caller cannot ask for the whole table and stall the UI.
@@ -133,6 +135,78 @@ pub async fn list_conversation_page(
         ctx.state
             .conversations
             .page(ctx.db(), input.before.as_ref(), input.limit)
+    })
+    .await
+}
+
+/// Matches the dictionary's limit: a correction is a term, not a paragraph.
+const MAX_CORRECTION_LEN: usize = 120;
+
+#[derive(Debug, serde::Deserialize, specta::Type)]
+pub struct CorrectMessageInput {
+    pub message_id: MessageId,
+    /// Where `heard` starts in the message's text, in UTF-16 units (JS indices).
+    #[specta(type = TsNumber)]
+    pub at: i64,
+    /// The words exactly as the message shows them.
+    pub heard: String,
+    /// What they should have been.
+    pub correct: String,
+}
+
+impl Validate for CorrectMessageInput {
+    fn validate(&self) -> Result<(), String> {
+        if self.message_id.as_str().trim().is_empty() {
+            return Err("A message id is required.".into());
+        }
+        if self.at < 0 {
+            return Err("Pick a word in the message.".into());
+        }
+        if self.heard.trim().is_empty() {
+            return Err("Pick a word in the message.".into());
+        }
+        if self.correct.trim().is_empty() {
+            return Err("Enter what it should say instead.".into());
+        }
+        if self.heard.len() > MAX_CORRECTION_LEN || self.correct.len() > MAX_CORRECTION_LEN {
+            return Err(format!("Keep corrections under {MAX_CORRECTION_LEN} characters."));
+        }
+        if self.correct.contains(['\n', '\r']) {
+            return Err("A correction is a single line.".into());
+        }
+        Ok(())
+    }
+}
+
+/**
+ * WHAT:  Replaces the picked words of a final message with the correction, in
+ *        the History text it reads from, and returns the message as rendered.
+ * WHY:   Exclusive: two corrections racing on one session would each compute
+ *        spans from the text the other is replacing. The rules live in
+ *        conversation/correct.rs; the dictionary half of the chat's
+ *        fix-a-word reuses create_dictionary_entry.
+ * WHERE: The chat window's WordCorrection popover.
+ */
+const CORRECT: CommandSpec =
+    CommandSpec::new("correct_message", CapabilityKey::Conversations).exclusive();
+
+#[tauri::command]
+#[specta::specta]
+pub async fn correct_message(
+    state: State<'_, AppState>,
+    input: CorrectMessageInput,
+) -> Result<ConversationMessage, AppError> {
+    execute(&state, CORRECT, input, |ctx, input| async move {
+        let at = usize::try_from(input.at)
+            .map_err(|_| AppError::invalid_input("Pick a word in the message."))?;
+        ctx.state.conversations.correct_message(
+            ctx.db(),
+            ctx.ports().events.as_ref(),
+            &input.message_id,
+            at,
+            &input.heard,
+            input.correct.trim(),
+        )
     })
     .await
 }

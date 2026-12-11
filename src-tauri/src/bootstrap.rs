@@ -25,7 +25,7 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 
 use crate::adapters;
 use crate::adapters::cpal::CpalAudioSource;
-use crate::adapters::macos::{MacosInjector, MacosPermissions};
+use crate::adapters::macos::{MacosInjector, MacosPermissions, SystemAudioSource};
 use crate::adapters::rules::RuleEnhancer;
 use crate::config::AppPaths;
 use crate::db::Database;
@@ -56,7 +56,7 @@ use crate::types::{HotkeyBinding, KeyModifier, RecordingMode, SettingValue};
  * WHERE: Called once from setup, after the ports exist.
  */
 fn report_permissions(ports: &Ports) {
-    for permission in [OsPermission::Microphone, OsPermission::Accessibility] {
+    for permission in OsPermission::ALL {
         let state = ports.permissions.check(permission);
         tracing::info!(?permission, ?state, "permission at startup");
     }
@@ -263,12 +263,7 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
         tracing::error!(error = %err, "could not register the dictation hotkey; the app will start without it");
     }
     watch_settings_for_rebinds(app);
-    prepare_engine(
-        app,
-        Arc::clone(&ports.engine),
-        Arc::clone(&ports.models),
-        model_id,
-    );
+    prepare_engine(state.session_context(), model_id);
     show_first_window(app, &db, &ports, &paths, &state.active_model)?;
     show_dashboard_on_launch(app);
     show_overlays_on_launch(app);
@@ -303,6 +298,9 @@ fn build_ports(
     Ok(Ports {
         engine,
         audio: Arc::new(CpalAudioSource::new()),
+        // Construction is free: nothing touches ScreenCaptureKit (or asks for
+        // Screen Recording) until a meeting calls `start`.
+        system_audio: Arc::new(SystemAudioSource::new()),
         enhancer: Arc::new(RuleEnhancer::new()),
         injector: Arc::new(MacosInjector::new(MacosPermissions::new())),
         models,
@@ -411,15 +409,17 @@ fn worth_warming(state: &crate::types::ModelState) -> bool {
  *        means the model is warm before the user can reach for the key.
  *        A missing model file is not an error at this point: onboarding has not
  *        run yet, and the download is its job.
- * WHERE: Called once by setup, after the windows exist.
+ *
+ *        Every outcome is ANNOUNCED (session/engine_state.rs): Loading, then
+ *        Ready, or Failed with the reason — including "no model yet", which is
+ *        a real reason a press cannot transcribe, not a state to wait out.
+ *        That is what lets an early press record while this runs instead of
+ *        being refused.
+ * WHERE: Called once by setup, after the windows exist. Onboarding's download
+ *        re-runs the prepare half through EngineAnnouncer::spawn_prepare.
  */
-fn prepare_engine(
-    app: &AppHandle,
-    engine: Arc<dyn crate::ports::TranscriptionEngine>,
-    models: Arc<dyn crate::ports::ModelStore>,
-    model_id: crate::types::ModelId,
-) {
-    let app = app.clone();
+fn prepare_engine(ctx: crate::ipc::context::SessionContext, model_id: crate::types::ModelId) {
+    let announcer = ctx.engine_announcer();
     std::thread::Builder::new()
         .name("murmur-engine-warmup".into())
         .spawn(move || {
@@ -444,6 +444,8 @@ fn prepare_engine(
              * waiting on a ~1.5s load, so the hash costs nothing anyone is
              * watching.
              */
+            let engine = Arc::clone(&ctx.ports.engine);
+            let models = Arc::clone(&ctx.ports.models);
             let installed = tauri::async_runtime::block_on(models.status(&model_id))
                 .map(|status| worth_warming(&status.state))
                 .unwrap_or(false);
@@ -453,27 +455,30 @@ fn prepare_engine(
                     model = model_id.as_str(),
                     "no model on disk yet; leaving the download to onboarding"
                 );
+                let err = AppError::new(
+                    crate::error::ErrorCode::ModelMissing,
+                    "The transcription model has not been downloaded yet.",
+                );
+                announcer.announce(crate::types::EngineState::failed(&err));
                 return;
             }
 
             if let Err(err) = tauri::async_runtime::block_on(models.ensure(&model_id)) {
                 tracing::info!(error = %err, "model could not be verified; onboarding will fetch it");
+                announcer.announce(crate::types::EngineState::failed(&err));
                 return;
             }
 
             let started = std::time::Instant::now();
-            match engine.prepare() {
+            match announcer.prepare_and_announce() {
                 Ok(()) => tracing::info!(
                     elapsed_ms = started.elapsed().as_millis() as u64,
                     realtime_factor = engine.capabilities().realtime_factor,
                     "engine warm"
                 ),
-                Err(err) => {
-                    // Expected on a first run — the model has not been
-                    // downloaded yet. Onboarding will call prepare again.
-                    tracing::info!(error = %err, "engine not ready yet");
-                    let _ = &app;
-                }
+                // Announced as Failed with its reason; a re-download from
+                // onboarding or the model manager prepares again.
+                Err(err) => tracing::info!(error = %err, "engine not ready"),
             }
 
             verify_unchecked_models(models.as_ref());
@@ -920,7 +925,9 @@ fn watch_settings_for_rebinds(app: &AppHandle) {
     // with the database if a LaunchAgent was removed by hand or a previous run
     // failed to apply a change.
     apply_launch_at_login(app);
+    crate::overlay::hover::apply_setting(app);
     apply_bubble_visibility(app);
+    crate::pill_words::apply_setting(app);
 
     let handler_app = app.clone();
     SettingsChanged::listen(app, move |event| {
@@ -938,6 +945,12 @@ fn watch_settings_for_rebinds(app: &AppHandle) {
         }
         if touched(keys::BUBBLE_ENABLED) {
             apply_bubble_visibility(&handler_app);
+        }
+        if touched(keys::PILL_SHOW_LIVE_WORDS) {
+            crate::pill_words::apply_setting(&handler_app);
+        }
+        if touched(keys::CHAT_OPEN_ON_HOVER) {
+            crate::overlay::hover::apply_setting(&handler_app);
         }
     });
 }
@@ -959,11 +972,14 @@ fn apply_bubble_visibility(app: &AppHandle) {
         .ok()
         .flatten();
     let declared = registry::setting_def(keys::BUBBLE_ENABLED).map(|def| def.default.clone());
-    if bubble_enabled(stored, declared) {
+    let shown = bubble_enabled(stored, declared);
+    if shown {
         crate::overlay::show_overlay(app, crate::types::OverlayKey::Bubble);
     } else {
         crate::overlay::hide_overlay(app, crate::types::OverlayKey::Bubble, None);
     }
+    // Hover-to-open tracks the pointer only while the bubble is on screen.
+    crate::overlay::hover::track_bubble(app, shown);
 }
 
 /// The stored toggle, else the registry default, else off.
@@ -1222,7 +1238,8 @@ pub(crate) fn code_from_name(name: &str) -> Option<Code> {
 
 /**
  * SOURCE OF TRUTH KEYWORDS: show_first_window
- * WHAT:  Opens onboarding on a fresh install, and nothing at all afterwards.
+ * WHAT:  Opens onboarding on a fresh install, the dashboard once after an
+ *        update that has unseen What's new notes, and nothing at all otherwise.
  * WHY:   Murmur is invisible until summoned — that is the product. So a normal
  *        launch shows NO window; the app lives in the menu bar and the only
  *        thing a user ever sees is the pill. Onboarding is the one exception,
@@ -1263,8 +1280,10 @@ fn show_first_window(
             }
             tracing::info!("setup is complete: microphone granted and a model installed");
         }
+        crate::ipc::commands::changelog::whats_new_at_launch(app, db, true);
         return Ok(());
     }
+    crate::ipc::commands::changelog::whats_new_at_launch(app, db, false);
 
     if let Some(window) = app.get_webview_window(ONBOARDING_WINDOW) {
         // Activate the PROCESS first. An accessory app is never frontmost, so
@@ -1452,7 +1471,7 @@ fn watch_permissions(app: &AppHandle) {
             let permissions = Arc::clone(&state.ports.permissions);
 
             let reports: Vec<PermissionReport> =
-                [OsPermission::Microphone, OsPermission::Accessibility]
+                OsPermission::ALL
                     .into_iter()
                     .map(|permission| PermissionReport {
                         permission,
@@ -2294,6 +2313,23 @@ mod tests {
             config.contains("\"entitlements\": \"entitlements.plist\""),
             "tauri.conf.json must reference entitlements.plist or it is never applied"
         );
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: usage_descriptions, NSScreenCaptureUsageDescription
+     * WHAT:  Info.plist must explain every TCC grant the app asks for.
+     * WHY:   Without NSMicrophoneUsageDescription the process is killed on first
+     *        microphone access; a Screen Recording prompt without its reason
+     *        leaves the user guessing why a dictation app wants their screen.
+     * WHERE: Guards src-tauri/Info.plist.
+     */
+    #[test]
+    fn the_bundle_explains_every_permission_it_asks_for() {
+        let plist = include_str!("../Info.plist");
+        for key in ["NSMicrophoneUsageDescription", "NSScreenCaptureUsageDescription"] {
+            assert!(plist.contains(&format!("<key>{key}</key>")), "Info.plist lacks {key}");
+        }
+        assert!(plist.contains("system audio on this Mac; it never leaves your computer."));
     }
 
     #[test]

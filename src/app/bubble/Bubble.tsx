@@ -1,10 +1,12 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: Bubble, bubble-gestures, bubbleClick, hideBubble,
- *   closeChat, openSettings, bubble-drag-threshold, bubble-menu
+ *   closeChat, openSettings, bubble-drag-threshold, bubble-menu, warming
  * WHAT:  The floating bubble: the Murmur mark at rest, the live waveform while
  *        recording, the state dot when something needs attention. Click to
  *        start or stop dictation, double-click to open or close the chat
- *        window, drag to move, right-click for its menu.
+ *        window, drag to move, right-click for its menu. Resting the pointer on
+ *        it opens the chat too — decided in Rust (overlay/hover.rs), which
+ *        reads the pointer from AppKit, so nothing here listens for hover.
  * WHY:   Every decision that matters is made in Rust, and this file only
  *        reports what the pointer did:
  *          - The click count goes to `bubble_click`, whose ClickGate decides
@@ -32,7 +34,7 @@ import { unwrapCommand } from "@/lib/ipc";
 import { useTauriEvent } from "@/lib/use-event";
 import { readPxToken } from "@/lib/motion";
 import { cn } from "@/lib/utils";
-import { LiveWaveform, Mark, StateDot, toneForState } from "@/components/global";
+import { isWarming, LiveWaveform, Mark, StateDot, toneForState } from "@/components/global";
 
 /** The states in which the microphone is live and the waveform is drawn. */
 const CAPTURING: ReadonlySet<SessionState["kind"]> = new Set(["ARMING", "RECORDING", "CANCEL_PENDING"]);
@@ -105,7 +107,8 @@ export function Bubble() {
       )}
     >
       {capturing ? (
-        <LiveWaveform className="justify-center" />
+        // Warming: the pill's rule — same waveform, quieter. docs/04 §7.
+        <LiveWaveform className={cn("justify-center", isWarming(state) && "text-text-secondary")} />
       ) : state.kind === "FAILED" ? (
         <StateDot tone={tone} />
       ) : (

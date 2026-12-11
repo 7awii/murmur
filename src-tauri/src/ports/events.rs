@@ -1,7 +1,7 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: EventSink, session_state_changed, audio_level,
  *   set_pill_visible, NullEventSink, transcript_updated, conversation_updated,
- *   message_upserted
+ *   message_upserted, engine_state_changed
  * WHAT:  The trait the domain uses to push state outward.
  * WHY:   Two reasons, and the first is a rule this codebase enforces on
  *        everything else:
@@ -27,8 +27,8 @@
  */
 
 use crate::types::{
-    AudioLevel, Conversation, ConversationMessage, DownloadProgress, LiveTranscript, ModelId,
-    ModelState, SessionState,
+    AudioLevel, Conversation, ConversationMessage, DownloadProgress, EngineState, LiveTranscript,
+    ModelId, ModelState, SessionState,
 };
 
 pub trait EventSink: Send + Sync {
@@ -73,6 +73,16 @@ pub trait EventSink: Send + Sync {
     fn model_state_changed(&self, model_id: ModelId, state: ModelState);
 
     /**
+     * SOURCE OF TRUTH KEYWORDS: engine_state_changed
+     * WHAT:  The transcription engine moved between Loading, Ready and Failed.
+     * WHY:   Readiness used to be a bool nobody announced, so the only time
+     *        anything learned of it was a hotkey press that got refused. See
+     *        types::EngineState for why the state is pushed.
+     * WHERE: Emitted only by session/engine_state.rs EngineAnnouncer::announce.
+     */
+    fn engine_state_changed(&self, state: &EngineState);
+
+    /**
      * WHAT:  Grab or release the Escape key.
      * WHY:   Escape belongs to whatever app the user is actually working in. A
      *        global grab held for the process lifetime would break Escape
@@ -107,5 +117,6 @@ impl EventSink for NullEventSink {
     fn set_pill_visible(&self, _visible: bool) {}
     fn download_progress(&self, _progress: DownloadProgress) {}
     fn model_state_changed(&self, _model_id: ModelId, _state: ModelState) {}
+    fn engine_state_changed(&self, _state: &EngineState) {}
     fn set_cancel_key_active(&self, _active: bool) {}
 }

@@ -1,6 +1,7 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: Chat, ChatWindow, continuous-chat, dictation-feed,
- *   close-chat, jump-to-dictation, data-tauri-drag-region, ask-ai-coming-soon
+ *   close-chat, jump-to-dictation, data-tauri-drag-region, ask-ai-coming-soon,
+ *   review-before-paste, chat-pin, open-on-hover
  * WHAT:  The floating chat window: every dictation as one continuous chat,
  *        oldest at the top, each under a date/time divider, live words
  *        stacking segment by segment as they are spoken. The header jumps to a
@@ -8,9 +9,11 @@
  * WHY:   Rust owns every word (conversation/); this page only decides how the
  *        feed is drawn (feed-rows.ts) and where the reader is. Older dictations
  *        load page by page as the reader scrolls up, so a long history costs
- *        nothing until it is read. The header is the drag region (the overlay
- *        owner remembers where it is dropped); the feed is not, so text can be
- *        selected. Closing goes through close_chat — the overlay owner's hide,
+ *        nothing until it is read. The window is attached to the bubble and
+ *        moves with it (overlay/anchor.rs), so it has no drag region of its
+ *        own. With `chat.open_on_hover` on, resting on the bubble opens it and
+ *        leaving both closes it (overlay/hover.rs); the header's pin keeps it
+ *        open and the jumper's menu holds it while open. Closing goes through close_chat — the overlay owner's hide,
  *        the one hide path — from the ×, from Escape and from the bubble's
  *        menu; the chat starts closed at every launch. The composer is the
  *        disabled "Ask AI — coming soon" state until the AI thread ships.
@@ -19,16 +22,18 @@
  */
 
 import { useEffect, useMemo } from "react";
-import { X } from "lucide-react";
+import { Pin, PinOff, X } from "lucide-react";
 import { commands } from "@/lib/bindings";
-import { formatDividerTime, unwrapCommand, useConversationFeed, useCopyText } from "@/lib";
+import { cn, formatDividerTime, unwrapCommand, useConversationFeed, useCopyText } from "@/lib";
 import { ChatBubble, ChatComposer, ChatThread, EmptyState, ErrorSurface, ListeningIndicator, Mark, Skeleton } from "@/components/global";
 import {
   DictationDivider,
   DictationJumper,
   MessageBubble,
+  PendingReview,
   dictationAnchorId,
   feedRows,
+  useChatHover,
   type DictationJump,
   type FeedRow,
 } from "./_components";
@@ -42,6 +47,7 @@ export function Chat() {
   const feed = useConversationFeed(PAGE_SIZE);
   const { copiedKey, copy } = useCopyText();
   const rows = useMemo(() => feedRows(feed.threads), [feed.threads]);
+  const { hover, setPinned, holdForMenu } = useChatHover();
 
   const jumps = useMemo<DictationJump[]>(
     () =>
@@ -95,24 +101,52 @@ export function Chat() {
             onCopy={(target) => copy(target.id, target.text)}
           />
         );
+      case "review":
+        return (
+          <PendingReview
+            sessionId={row.sessionId}
+            target={row.target}
+            text={row.text}
+            copied={copiedKey === row.key}
+            onCopy={() => copy(row.key, row.text)}
+          />
+        );
     }
   };
 
   return (
     <div className="flex h-screen w-screen flex-col">
-      <header
-        data-tauri-drag-region
-        className="hairline-b flex h-[var(--titlebar-height)] shrink-0 items-center justify-between px-2"
-      >
-        {jumps.length > 0 ? <DictationJumper title="Dictations" dictations={jumps} onJump={jumpTo} /> : <span />}
-        <button
-          type="button"
-          aria-label="Close chat"
-          onClick={closeChat}
-          className="rounded-input p-1 text-text-secondary transition-colors hover:bg-sunken hover:text-text-primary"
-        >
-          <X className="size-4" />
-        </button>
+      <header className="hairline-b flex h-[var(--titlebar-height)] shrink-0 items-center justify-between px-2">
+        {jumps.length > 0 ? (
+          <DictationJumper title="Dictations" dictations={jumps} onJump={jumpTo} onOpenChange={holdForMenu} />
+        ) : (
+          <span />
+        )}
+        <div className="flex items-center gap-1">
+          {hover?.enabled ? (
+            <button
+              type="button"
+              aria-pressed={hover.pinned}
+              aria-label={hover.pinned ? "Unpin chat" : "Pin chat open"}
+              title={hover.pinned ? "Unpin: close when the pointer leaves" : "Pin: keep open when the pointer leaves"}
+              onClick={() => setPinned(!hover.pinned)}
+              className={cn(
+                "rounded-input p-1 transition-colors hover:bg-sunken hover:text-text-primary",
+                hover.pinned ? "text-text-primary" : "text-text-secondary",
+              )}
+            >
+              {hover.pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            aria-label="Close chat"
+            onClick={closeChat}
+            className="rounded-input p-1 text-text-secondary transition-colors hover:bg-sunken hover:text-text-primary"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
       </header>
       <main className="min-h-0 flex-1">
         {feed.error && feed.threads.length === 0 ? (

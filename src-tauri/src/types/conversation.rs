@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use super::numeric::TsNumber;
-use super::session::SessionId;
+use super::session::{DeliveryKind, SessionId};
 use super::transcript::LanguageCode;
 
 /// Stable identity of a conversation.
@@ -189,6 +189,21 @@ pub struct ConversationMessage {
     pub language: Option<LanguageCode>,
     #[specta(type = TsNumber)]
     pub created_at: i64,
+    /**
+     * SOURCE OF TRUTH KEYWORDS: message_delivery, message_status, Deleted
+     * What became of a final transcript's words — pasted, clipboard only,
+     * deleted by "delete that", a voice command. Read from the History row
+     * like the words themselves, never stored on the message, so History and
+     * chat cannot disagree. None for every other kind.
+     */
+    pub delivery: Option<DeliveryKind>,
+    /**
+     * SOURCE OF TRUTH KEYWORDS: target_app, paste_target_bundle
+     * The bundle id of the app the dictation was spoken for — the paste
+     * target chosen at its start (session/target.rs), read from the History
+     * row. What a Pending message's Insert pastes into. None for other kinds.
+     */
+    pub target_app: Option<String>,
 }
 
 /**

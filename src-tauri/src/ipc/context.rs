@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: AppState, CommandContext, Ports, SessionHandle,
- *   InflightGuard, correlation_id, conversations
+ *   InflightGuard, correlation_id, conversations, engine_state
  * WHAT:  The application state every IPC command is handed, and the guard that
  *        makes a capability non-reentrant.
  * WHY:   Ports are held as trait objects rather than concrete adapters, so the
@@ -30,9 +30,12 @@ use crate::ports::{
     TranscriptionEngine,
 };
 use crate::registry::CapabilityKey;
+use crate::session::engine_state::EngineAnnouncer;
+use crate::session::last_delivery::DeliveryLedger;
 use crate::session::live_transcript::LiveText;
+use crate::session::voice_commands::CommandView;
 use crate::session::SessionEvent;
-use crate::types::{ModelId, SessionState};
+use crate::types::{EngineState, ModelId, SessionState};
 
 /**
  * SOURCE OF TRUTH KEYWORDS: Ports
@@ -45,7 +48,11 @@ use crate::types::{ModelId, SessionState};
 #[derive(Clone)]
 pub struct Ports {
     pub engine: Arc<dyn TranscriptionEngine>,
+    /// The microphone. The dictation source.
     pub audio: Arc<dyn AudioSource>,
+    /// What the Mac is playing — the other side of a meeting. Never used for
+    /// dictation; meeting mode pairs it with `audio`.
+    pub system_audio: Arc<dyn AudioSource>,
     pub enhancer: Arc<dyn TextEnhancer>,
     pub injector: Arc<dyn TextInjector>,
     pub models: Arc<dyn ModelStore>,
@@ -155,6 +162,8 @@ pub struct AppState {
     inflight: Arc<Mutex<HashSet<CapabilityKey>>>,
     /// Last state the actor published. See `current_state`.
     published_state: Arc<Mutex<SessionState>>,
+    /// Last engine state announced. See `current_engine_state`.
+    engine_state: Arc<Mutex<EngineState>>,
     /**
      * SOURCE OF TRUTH KEYWORDS: active_model, loaded_model
      * WHAT:  The model the engine loaded at this launch.
@@ -169,6 +178,9 @@ pub struct AppState {
     /// The conversation owner's in-memory side. The same Arc the session
     /// context holds, so a thread read here includes the live message.
     pub conversations: Arc<ConversationFeed>,
+    /// The last paste, shared with the session context so a paste from the
+    /// insert_text command and one from the delivery worker are one record.
+    pub ledger: Arc<DeliveryLedger>,
 }
 
 impl AppState {
@@ -184,13 +196,27 @@ impl AppState {
             active_model,
             paths,
             db,
-            ports,
             session,
             app,
             inflight: Arc::new(Mutex::new(HashSet::new())),
             published_state: Arc::new(Mutex::new(SessionState::Idle)),
+            engine_state: Arc::new(Mutex::new(EngineState::assume(ports.engine.is_ready()))),
             conversations: Arc::new(ConversationFeed::new()),
+            ledger: Arc::new(DeliveryLedger::new()),
+            ports,
         }
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: current_engine_state, get_engine_state
+     * WHAT:  The last engine state session/engine_state.rs announced.
+     * WHY:   A read-through cache for first paint, exactly like
+     *        `current_state`: the announcement writes it in the same step it
+     *        emits EngineStateChanged, and nothing else writes it.
+     * WHERE: Read by the get_engine_state command.
+     */
+    pub fn current_engine_state(&self) -> EngineState {
+        self.engine_state.lock().clone()
     }
 
     /**
@@ -219,6 +245,18 @@ impl AppState {
         *self.published_state.lock() = state;
     }
 
+    /// The borrowed view session/review.rs acts through — the same one the
+    /// delivery worker's voice commands use.
+    pub fn command_view(&self) -> CommandView<'_> {
+        CommandView {
+            db: &self.db,
+            injector: self.ports.injector.as_ref(),
+            events: self.ports.events.as_ref(),
+            conversations: &self.conversations,
+            ledger: &self.ledger,
+        }
+    }
+
     /// The narrowed view the session actor runs on. Shares this state's Arcs.
     pub fn session_context(&self) -> SessionContext {
         SessionContext {
@@ -226,7 +264,9 @@ impl AppState {
             ports: self.ports.clone(),
             session: self.session.clone(),
             published_state: Arc::clone(&self.published_state),
+            engine_state: Arc::clone(&self.engine_state),
             conversations: Arc::clone(&self.conversations),
+            ledger: Arc::clone(&self.ledger),
         }
     }
 
@@ -286,7 +326,9 @@ pub struct SessionContext {
     pub ports: Ports,
     pub session: SessionHandle,
     published_state: Arc<Mutex<SessionState>>,
+    engine_state: Arc<Mutex<EngineState>>,
     pub conversations: Arc<ConversationFeed>,
+    pub ledger: Arc<DeliveryLedger>,
 }
 
 impl SessionContext {
@@ -294,10 +336,12 @@ impl SessionContext {
     pub fn new(db: Database, ports: Ports, session: SessionHandle) -> Self {
         Self {
             db,
-            ports,
             session,
             published_state: Arc::new(Mutex::new(SessionState::Idle)),
+            engine_state: Arc::new(Mutex::new(EngineState::assume(ports.engine.is_ready()))),
             conversations: Arc::new(ConversationFeed::new()),
+            ledger: Arc::new(DeliveryLedger::new()),
+            ports,
         }
     }
 
@@ -309,6 +353,24 @@ impl SessionContext {
         *self.published_state.lock() = state;
     }
 
+    /// The engine state last announced. Shares AppState's Arc.
+    pub fn current_engine_state(&self) -> EngineState {
+        self.engine_state.lock().clone()
+    }
+
+    /// The view session/engine_state.rs announces through, built here so the
+    /// domain never has to import this file to get it. It is the only writer
+    /// of the engine-state cache.
+    pub fn engine_announcer(&self) -> EngineAnnouncer {
+        let session = self.session.clone();
+        EngineAnnouncer {
+            engine: Arc::clone(&self.ports.engine),
+            events: Arc::clone(&self.ports.events),
+            cache: Arc::clone(&self.engine_state),
+            notify: Arc::new(move |event| session.try_send(event)),
+        }
+    }
+
     /// The borrowed view session/live_transcript.rs needs, built here so the
     /// domain never has to import this file to get it.
     pub fn live_text(&self) -> LiveText<'_> {
@@ -317,6 +379,18 @@ impl SessionContext {
             enhancer: self.ports.enhancer.as_ref(),
             events: self.ports.events.as_ref(),
             conversations: &self.conversations,
+        }
+    }
+
+    /// The borrowed view session/voice_commands.rs acts through, built here
+    /// for the same reason as live_text.
+    pub fn command_view(&self) -> CommandView<'_> {
+        CommandView {
+            db: &self.db,
+            injector: self.ports.injector.as_ref(),
+            events: self.ports.events.as_ref(),
+            conversations: &self.conversations,
+            ledger: &self.ledger,
         }
     }
 }

@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: TranscriptSegment, LanguageHint, LanguageCode,
- *   Transcript, join_segments, LiveTranscript
+ *   Transcript, join_segments, LiveTranscript, TranscriptOutput
  * WHAT:  What the engine returns for a chunk, and how those pieces name their
  *        language.
  * WHY:   A segment keeps its own time span so the assembler can de-duplicate
@@ -14,6 +14,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use super::engine::{EngineCapabilities, EngineFeature};
 use super::numeric::TsNumber;
 use super::session::SessionId;
 
@@ -24,6 +25,21 @@ pub struct LanguageCode(pub String);
 impl LanguageCode {
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: primary_subtag, language_table_key
+     * WHAT:  The base language of the code, lower-cased: "en" for "en-US".
+     * WHY:   Per-language tables (spoken commands, session commands) are keyed
+     *        by the base language, so a regional tag must find the same row.
+     * WHERE: adapters/rules/spoken_commands.rs, session/voice_commands.rs.
+     */
+    pub fn primary(&self) -> String {
+        self.0
+            .split(['-', '_'])
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
     }
 }
 
@@ -63,6 +79,79 @@ impl LanguageHint {
     /// True when the engine still has to work out the language itself.
     pub fn detects(&self) -> bool {
         !matches!(self, Self::Pinned { .. })
+    }
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: TranscriptOutput, translate_to_english,
+ *   output_language, text_language, translates, ENGLISH_OUTPUT_LANGUAGE
+ * WHAT:  Whether the transcript is in the language spoken or translated to
+ *        English — the parsed `transcription.output` setting.
+ * WHY:   Translation changes the language of the TEXT but not of the SPEECH,
+ *        and the two are consumed by different readers. Detection, the
+ *        per-recording lock and the stats breakdown need the source language
+ *        (whisper's translate task still needs the source token to decode);
+ *        the hallucination blocklist and the enhancer rules read the text, so
+ *        they need English. `text_language` is the one place that mapping
+ *        lives, so no reader re-derives it.
+ * WHERE: Parsed by session/settings_view.rs, carried on ports::TranscribeRequest
+ *        to adapters/whisper/engine.rs (params + blocklist), and applied to the
+ *        enhancer by session/live_transcript.rs::enhance_context. The setting's
+ *        option values come from `setting_value` in registry/mod.rs.
+ */
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TranscriptOutput {
+    /// Text in the language that was spoken.
+    #[default]
+    Original,
+    /// Whisper's translate task: any language in, English text out.
+    English,
+}
+
+/// The language translated text is in. Whisper's translate task only targets English.
+pub const ENGLISH_OUTPUT_LANGUAGE: &str = "en";
+
+impl TranscriptOutput {
+    pub const ALL: [Self; 2] = [Self::Original, Self::English];
+
+    /// The stored setting value. The registry declares its options from this.
+    pub fn setting_value(self) -> &'static str {
+        match self {
+            Self::Original => "original",
+            Self::English => "english",
+        }
+    }
+
+    /// A stored value back to the choice; anything unknown keeps the original
+    /// language, because silently translating is the worse failure.
+    pub fn from_setting(value: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|output| output.setting_value() == value)
+            .unwrap_or_default()
+    }
+
+    pub fn translates(self) -> bool {
+        self == Self::English
+    }
+
+    /// The choice an engine can honour: translation falls back to the original
+    /// language when the loaded model cannot translate, so the text, the
+    /// blocklist and the enhancer rules all agree on what language it is.
+    pub fn supported_by(self, engine: &EngineCapabilities) -> Self {
+        if engine.has(EngineFeature::Translate) {
+            self
+        } else {
+            Self::Original
+        }
+    }
+
+    /// The language of the decoded TEXT, given the detected SOURCE language.
+    pub fn text_language(self, source: Option<LanguageCode>) -> Option<LanguageCode> {
+        match self {
+            Self::Original => source,
+            Self::English => Some(LanguageCode(ENGLISH_OUTPUT_LANGUAGE.to_string())),
+        }
     }
 }
 
@@ -156,4 +245,57 @@ pub struct LiveTranscript {
     pub latest_segment: Option<String>,
     pub language: Option<LanguageCode>,
     pub is_final: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ar() -> Option<LanguageCode> {
+        Some(LanguageCode("ar".into()))
+    }
+
+    #[test]
+    fn the_original_language_is_the_default_and_the_fallback() {
+        assert_eq!(TranscriptOutput::default(), TranscriptOutput::Original);
+        assert_eq!(TranscriptOutput::from_setting("nonsense"), TranscriptOutput::Original);
+        assert!(!TranscriptOutput::Original.translates());
+    }
+
+    #[test]
+    fn every_output_round_trips_through_its_setting_value() {
+        for output in TranscriptOutput::ALL {
+            assert_eq!(TranscriptOutput::from_setting(output.setting_value()), output);
+        }
+        assert!(TranscriptOutput::from_setting("english").translates());
+    }
+
+    /// Translated text is English whatever was spoken; untranslated text is in
+    /// the source language, including "unknown".
+    #[test]
+    fn text_language_is_english_only_when_translating() {
+        assert_eq!(TranscriptOutput::Original.text_language(ar()), ar());
+        assert_eq!(TranscriptOutput::Original.text_language(None), None);
+        let english = Some(LanguageCode(ENGLISH_OUTPUT_LANGUAGE.into()));
+        assert_eq!(TranscriptOutput::English.text_language(ar()), english);
+        assert_eq!(TranscriptOutput::English.text_language(None), english);
+    }
+
+    #[test]
+    fn translation_falls_back_to_the_original_on_an_engine_that_cannot() {
+        let mut engine = EngineCapabilities {
+            id: super::super::engine::EngineId("test".into()),
+            display_name: "Test".into(),
+            languages: super::super::engine::LanguageSupport::All,
+            features: Vec::new(),
+            realtime_factor: 0.0,
+            slow_hardware: false,
+            requires_download: false,
+            runs_offline: true,
+        };
+        assert_eq!(TranscriptOutput::English.supported_by(&engine), TranscriptOutput::Original);
+        engine.features.push(EngineFeature::Translate);
+        assert_eq!(TranscriptOutput::English.supported_by(&engine), TranscriptOutput::English);
+        assert_eq!(TranscriptOutput::Original.supported_by(&engine), TranscriptOutput::Original);
+    }
 }

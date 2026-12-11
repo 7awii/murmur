@@ -48,6 +48,7 @@ const FEATURE_LABEL: Readonly<Record<EngineFeature, string>> = {
   LANGUAGE_AUTO_DETECT: "automatic language detection",
   INITIAL_PROMPT: "vocabulary prompting",
   OFFLINE: "offline transcription",
+  TRANSLATE: "translation to English",
 };
 
 /**

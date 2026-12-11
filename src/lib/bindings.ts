@@ -23,6 +23,9 @@ export const commands = {
 	listConversations: (input: ListConversationsInput) => typedError<Conversation[], AppError>(__TAURI_INVOKE("list_conversations", { input })),
 	getConversation: (input: ConversationIdInput) => typedError<ConversationThread, AppError>(__TAURI_INVOKE("get_conversation", { input })),
 	listConversationPage: (input: ConversationPageInput) => typedError<ConversationPage, AppError>(__TAURI_INVOKE("list_conversation_page", { input })),
+	correctMessage: (input: CorrectMessageInput) => typedError<ConversationMessage, AppError>(__TAURI_INVOKE("correct_message", { input })),
+	insertText: (input: InsertTextInput) => typedError<TextInsertion, AppError>(__TAURI_INVOKE("insert_text", { input })),
+	discardPending: (input: DiscardPendingInput) => typedError<null, AppError>(__TAURI_INVOKE("discard_pending", { input })),
 	/**
 	 * 
 	 *  * WHAT:  Shows a save dialog and writes the text to whatever the user picks.
@@ -42,10 +45,11 @@ export const commands = {
 	deleteAppProfile: (input: DeleteProfileInput) => typedError<null, AppError>(__TAURI_INVOKE("delete_app_profile", { input })),
 	getStats: () => typedError<StatsSummary, AppError>(__TAURI_INVOKE("get_stats")),
 	listDictionary: () => typedError<DictionaryEntry[], AppError>(__TAURI_INVOKE("list_dictionary")),
-	createDictionaryEntry: (input: CreateDictionaryEntryInput) => typedError<DictionaryId, AppError>(__TAURI_INVOKE("create_dictionary_entry", { input })),
+	createDictionaryEntry: (input: CreateDictionaryEntryInput) => typedError<DictionaryWrite, AppError>(__TAURI_INVOKE("create_dictionary_entry", { input })),
 	updateDictionaryEntry: (input: UpdateDictionaryEntryInput) => typedError<null, AppError>(__TAURI_INVOKE("update_dictionary_entry", { input })),
 	deleteDictionaryEntry: (input: DeleteDictionaryEntryInput) => typedError<null, AppError>(__TAURI_INVOKE("delete_dictionary_entry", { input })),
 	getEngineCapabilities: () => typedError<EngineCapabilities, AppError>(__TAURI_INVOKE("get_engine_capabilities")),
+	getEngineState: () => typedError<EngineState, AppError>(__TAURI_INVOKE("get_engine_state")),
 	listLanguages: () => typedError<LanguageOption[], AppError>(__TAURI_INVOKE("list_languages")),
 	copyText: (input: CopyTextInput) => typedError<null, AppError>(__TAURI_INVOKE("copy_text", { input })),
 	listModels: () => typedError<ModelReport[], AppError>(__TAURI_INVOKE("list_models")),
@@ -88,13 +92,31 @@ export const commands = {
 	closeChat: () => typedError<null, AppError>(__TAURI_INVOKE("close_chat")),
 	/**
 	 * 
+	 *  * WHAT:  The chat's word-correction field opened (active) or closed.
+	 *  * WHY:   The chat panel is never key on its own, so its field would receive no
+	 *  *        keystrokes; it becomes key only while the field is open and hands
+	 *  *        focus back on close — never activating Murmur (overlay/text_input.rs).
+	 *  * WHERE: src/app/chat/_components/WordCorrection.tsx.
+	 *  
+	 */
+	setChatTextInput: (input: ChatTextInputInput) => typedError<null, AppError>(__TAURI_INVOKE("set_chat_text_input", { input })),
+	/**
+	 * 
 	 *  * WHAT:  "Open Settings" from the bubble's menu: the dashboard, on Settings.
-	 *  * WHY:   The route comes from the Settings capability's nav entry in the
-	 *  *        registry, and the dashboard routes by its URL hash, which is
-	 *  *        addressable from outside the frontend (see use-hash-route.ts).
+	 *  * WHY:   Routing is tray::show_dashboard_at, the one owner of dashboard deep
+	 *  *        links; the route comes from the Settings capability's nav entry.
 	 *  
 	 */
 	openSettings: () => typedError<null, AppError>(__TAURI_INVOKE("open_settings")),
+	/**  The header's one read on mount; ChatHoverChanged carries every change. */
+	getChatHover: () => typedError<ChatHoverView, AppError>(__TAURI_INVOKE("get_chat_hover")),
+	/**  The header's pin: a pinned chat is never closed by the pointer leaving. */
+	setChatPinned: (input: ChatPinInput) => typedError<null, AppError>(__TAURI_INVOKE("set_chat_pinned", { input })),
+	/**
+	 *  Something in the page (a menu) opened or closed; while open, leaving does
+	 *  not close a hover-opened chat.
+	 */
+	setChatHold: (input: ChatHoldInput) => typedError<null, AppError>(__TAURI_INVOKE("set_chat_hold", { input })),
 	/**
 	 * 
 	 *  * WHAT:  The running version, with no network request.
@@ -108,17 +130,35 @@ export const commands = {
 	getAppVersion: () => typedError<string, AppError>(__TAURI_INVOKE("get_app_version")),
 	checkForUpdate: () => typedError<UpdateCheck, AppError>(__TAURI_INVOKE("check_for_update")),
 	installUpdate: () => typedError<null, AppError>(__TAURI_INVOKE("install_update")),
+	/**  The What's new page: this build's release first, then every older one. */
+	getChangelog: () => typedError<Changelog, AppError>(__TAURI_INVOKE("get_changelog")),
+	/**  The one-time sheet: releases since the last one seen, or None. */
+	getWhatsNew: () => typedError<{
+	current_version: string,
+	releases: ChangelogRelease[],
+} | null, AppError>(__TAURI_INVOKE("get_whats_new")),
+	/**  Dismissing the sheet: the running version has now been seen. */
+	markWhatsNewSeen: () => typedError<null, AppError>(__TAURI_INVOKE("mark_whats_new_seen")),
+	/**  The Help page: every section, in order, with its articles. */
+	getHelpCenter: () => typedError<HelpCenter, AppError>(__TAURI_INVOKE("get_help_center")),
+	/**  Articles matching every word of the query, best first. */
+	searchHelp: (input: HelpSearchInput) => typedError<HelpArticle[], AppError>(__TAURI_INVOKE("search_help", { input })),
+	/**  "How to fix" from any window: the dashboard, on that article. */
+	openHelp: (input: HelpArticleInput) => typedError<null, AppError>(__TAURI_INVOKE("open_help", { input })),
 };
 
 /** Events */
 export const events = {
 	audioLevelChanged: makeEvent<AudioLevelChanged>("audio-level-changed"),
+	chatHoverChanged: makeEvent<ChatHoverChanged>("chat-hover-changed"),
 	conversationUpdated: makeEvent<ConversationUpdated>("conversation-updated"),
+	engineStateChanged: makeEvent<EngineStateChanged>("engine-state-changed"),
 	messageUpserted: makeEvent<MessageUpserted>("message-upserted"),
 	modelDownloadProgress: makeEvent<ModelDownloadProgress>("model-download-progress"),
 	modelStateChanged: makeEvent<ModelStateChanged>("model-state-changed"),
 	onboardingProgress: makeEvent<OnboardingProgress>("onboarding-progress"),
 	permissionsChanged: makeEvent<PermissionsChanged>("permissions-changed"),
+	pillWordsChanged: makeEvent<PillWordsChanged>("pill-words-changed"),
 	sessionStateChanged: makeEvent<SessionStateChanged>("session-state-changed"),
 	settingsChanged: makeEvent<SettingsChanged>("settings-changed"),
 	transcriptDelivered: makeEvent<TranscriptDelivered>("transcript-delivered"),
@@ -155,6 +195,8 @@ export type AppError = {
 	/**  False means the session or operation is over; true means try again. */
 	recoverable: boolean,
 	action: ErrorAction | null,
+	/**  The Help article id behind "How to fix"; set from the code. */
+	help_article: string | null,
 	/**  Underlying cause. Logged, never rendered. */
 	detail: string | null,
 };
@@ -205,6 +247,16 @@ export type BubbleClickInput = {
 
 /**
  * 
+ *  * SOURCE OF TRUTH KEYWORDS: CalloutTone, callout
+ *  * WHAT:  The kind of boxed note a `> **Tip:**` style blockquote becomes.
+ *  * WHY:   Help articles lean on these for "watch out for this", so the tone is
+ *  *        modelled and styled from tokens rather than left as a plain quote.
+ *  
+ */
+export type CalloutTone = "TIP" | "NOTE" | "IMPORTANT" | "WARNING";
+
+/**
+ * 
  *  * SOURCE OF TRUTH KEYWORDS: Capability
  *  * WHAT:  One feature of the app, completely described.
  *  * WHERE: The elements of registry::CAPABILITIES.
@@ -224,6 +276,11 @@ export type Capability = {
 	nav: NavDef | null,
 	metrics: MetricDef[],
 	hotkey: HotkeyDef | null,
+	/**
+	 *  The Help article (help/<id>.md) that explains this feature. Required
+	 *  for every capability a user configures; see validate_registry.
+	 */
+	help_article: string | null,
 };
 
 /**
@@ -244,7 +301,102 @@ export type CapabilityKey =
 /**  Threads of dictations — and later meetings and AI replies. */
 "CONVERSATIONS" | 
 /**  Floating windows over every app: the pill, the bubble, the chat. */
-"OVERLAYS";
+"OVERLAYS" | 
+/**  Recording a meeting: your microphone plus what the Mac is playing. */
+"MEETINGS" | 
+/**  What changed in each version, and the one-time sheet after an update. */
+"CHANGELOG" | 
+/**  The Help center: bundled articles, search, "How to fix" on errors. */
+"HELP";
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: Changelog
+ *  * WHAT:  What the app shows: the running version, then the releases to list —
+ *  *        the running one first, then every older one.
+ *  * WHY:   The running version comes from updates::app_version, the same owner
+ *  *        as the About row and the tray, so the page can never claim a version
+ *  *        that is not the one installed.
+ *  
+ */
+export type Changelog = {
+	current_version: string,
+	releases: ChangelogRelease[],
+};
+
+/**  One `## [x.y.z] - date` entry. */
+export type ChangelogRelease = {
+	version: string,
+	/**  The release date as written, or None while it is not released yet. */
+	date: string | null,
+	sections: ChangelogSection[],
+};
+
+/**  One `### Added` / `### Fixed` group of a release. */
+export type ChangelogSection = {
+	title: string,
+	body: MarkdownBlock[],
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ChatHold, chat_hold, hold_chat_open
+ *  * WHAT:  Something in the chat window that must keep a hover-opened chat open
+ *  *        while it lasts, reported by the chat webview.
+ *  * WHY:   The hover owner (overlay/hover.rs) sees the pointer, not the page:
+ *  *        only the page knows a menu is open. The correction field is NOT here —
+ *  *        set_chat_text_input already tells Rust, and the hover owner listens to
+ *  *        that one report rather than a second copy of it.
+ *  * WHERE: set_chat_hold (ipc/commands/chat_hover.rs), from src/app/chat/Chat.tsx.
+ *  
+ */
+export type ChatHold = 
+/**  The header's dictation menu is open; its list can reach past the window. */
+"MENU";
+
+export type ChatHoldInput = {
+	hold: ChatHold,
+	active: boolean,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ChatHoverChanged, chat_pin_event
+ *  * WHAT:  Hover-to-open was turned on or off, or the chat was pinned/unpinned.
+ *  * WHY:   The pin lives in Rust (overlay/hover.rs) because Rust decides when the
+ *  *        chat closes; the header only draws it.
+ *  * WHERE: Emitted by overlay/hover.rs; consumed by src/app/chat (useChatHover).
+ *  
+ */
+export type ChatHoverChanged = {
+	hover: ChatHoverView,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ChatHoverView, chat_pinned, open_on_hover_view
+ *  * WHAT:  What the chat header draws about hover: whether hover-to-open is on
+ *  *        (`chat.open_on_hover`) and whether the chat is pinned open.
+ *  * WHY:   Rust owns both; the header's pin draws this and asks Rust to change
+ *  *        it, never keeping its own copy. The pin is session state, not a
+ *  *        preference: it is in memory and starts off at every launch, like the
+ *  *        chat itself starts closed.
+ *  * WHERE: get_chat_hover and ChatHoverChanged; read by src/app/chat.
+ *  
+ */
+export type ChatHoverView = {
+	enabled: boolean,
+	pinned: boolean,
+};
+
+export type ChatPinInput = {
+	pinned: boolean,
+};
+
+export type ChatTextInputInput = {
+	/**  True while a field in the chat is open for typing. */
+	active: boolean,
+};
 
 /**
  * 
@@ -333,6 +485,25 @@ export type ConversationMessage = {
 	session_id: SessionId | null,
 	language: LanguageCode | null,
 	created_at: number,
+	/**
+	 * 
+	 *      * SOURCE OF TRUTH KEYWORDS: message_delivery, message_status, Deleted
+	 *      * What became of a final transcript's words — pasted, clipboard only,
+	 *      * deleted by "delete that", a voice command. Read from the History row
+	 *      * like the words themselves, never stored on the message, so History and
+	 *      * chat cannot disagree. None for every other kind.
+	 *      
+	 */
+	delivery: DeliveryKind | null,
+	/**
+	 * 
+	 *      * SOURCE OF TRUTH KEYWORDS: target_app, paste_target_bundle
+	 *      * The bundle id of the app the dictation was spoken for — the paste
+	 *      * target chosen at its start (session/target.rs), read from the History
+	 *      * row. What a Pending message's Insert pastes into. None for other kinds.
+	 *      
+	 */
+	target_app: string | null,
 };
 
 /**
@@ -387,6 +558,16 @@ export type CopyTextInput = {
 	text: string,
 };
 
+export type CorrectMessageInput = {
+	message_id: MessageId,
+	/**  Where `heard` starts in the message's text, in UTF-16 units (JS indices). */
+	at: number,
+	/**  The words exactly as the message shows them. */
+	heard: string,
+	/**  What they should have been. */
+	correct: string,
+};
+
 export type CreateDictionaryEntryInput = {
 	pattern: string,
 	replacement: string,
@@ -408,7 +589,12 @@ export type DeleteProfileInput = {
  *  * WHY:   ClipboardOnly is a SUCCESS, not a failure — the app is fully useful
  *  *        without Accessibility permission, and treating the fallback as an
  *  *        error would nag a user whose setup is working as intended.
- *  * WHERE: Set by pipeline/deliver.rs; shown as a badge in History.
+ *  *        Deleted and Command are set by voice commands (session/
+ *  *        voice_commands.rs); Pending and Discarded by review before paste
+ *  *        (session/review.rs). The column is free text, so a new kind needs no
+ *  *        migration; an unknown one reads back as None.
+ *  * WHERE: Set by session/delivery.rs; shown as a badge in History and on the
+ *  *        chat bubble (ConversationMessage::delivery).
  *  
  */
 export type DeliveryKind = 
@@ -417,7 +603,18 @@ export type DeliveryKind =
 /**  Clipboard written; paste skipped or refused. Still a success. */
 "CLIPBOARD_ONLY" | 
 /**  Nothing was delivered. */
-"NONE";
+"NONE" | 
+/**  Pasted, then taken back by a "delete that" / "undo" voice command. */
+"DELETED" | 
+/**  The dictation was itself a voice command; its words were never pasted. */
+"COMMAND" | 
+/**
+ *  Held for review (delivery.review_before_paste): waiting in the chat
+ *  for Insert or Discard.
+ */
+"PENDING" | 
+/**  Held for review, then discarded without being pasted. */
+"DISCARDED";
 
 /**
  * 
@@ -450,6 +647,29 @@ export type DictionaryEntry = {
 };
 
 export type DictionaryId = number;
+
+export type DictionaryWrite = {
+	id: DictionaryId,
+	outcome: DictionaryWriteOutcome,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: DictionaryWriteOutcome, DictionaryWrite
+ *  * WHAT:  What adding an entry actually did: a new entry, an existing one given
+ *  *        a new replacement (or re-enabled), or nothing because it was already
+ *  *        there exactly.
+ *  * WHY:   Adding the same word twice is normal — from Settings and again from
+ *  *        the chat — and must read as a confirmation, not an error. The caller
+ *  *        is told which, so it can say "Already in Dictionary".
+ *  * WHERE: Returned by create_dictionary_entry (ipc/commands/dictionary.rs).
+ *  
+ */
+export type DictionaryWriteOutcome = "ADDED" | "UPDATED" | "UNCHANGED";
+
+export type DiscardPendingInput = {
+	session_id: SessionId,
+};
 
 export type DownloadProgress = {
 	model_id: ModelId,
@@ -500,9 +720,51 @@ export type EngineFeature =
  */
 "INITIAL_PROMPT" | 
 /**  Runs with no network access at all. */
-"OFFLINE";
+"OFFLINE" | 
+/**  Can decode any supported language straight into English text. */
+"TRANSLATE";
 
 export type EngineId = string;
+
+export type EngineState = 
+/**
+ *  The model is loading or being verified. Recording still works; decoding
+ *  waits.
+ */
+{ kind: "LOADING" } | 
+/**  `prepare` succeeded. Chunks may be decoded. */
+{ kind: "READY" } | 
+/**
+ *  The engine cannot decode — no model on disk, a corrupt file, a load
+ *  error. Carries the reason exactly as the failure produced it.
+ */
+{ kind: "FAILED"; code: ErrorCode; message: string };
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ModelStateChanged
+ *  * WHAT:  A model's state changed — typically the flip from Verifying to Ready.
+ *  * WHY:   The state a model is in is decided in three places that are nowhere
+ *  *        near the UI: a hash completing on the background prepare thread, a
+ *  *        download installing, and a removal. `list_models` is a fetch-once, so
+ *  *        without this the model manager renders whatever was true when it
+ *  *        mounted and never learns otherwise.
+ *  * WHERE: Emitted by adapters/http_models/store.rs through the EventSink port;
+ *  *        consumed by the model manager and onboarding.
+ *  
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: EngineStateChanged, engine_state_event, warming_up
+ *  * WHAT:  The transcription engine became Loading, Ready or Failed.
+ *  * WHY:   Pushed rather than polled (CLAUDE.md §7). The pill already learns
+ *  *        "warming" through SessionState; this is for every surface that has
+ *  *        to say whether dictation will transcribe at all — onboarding, Settings.
+ *  * WHERE: Emitted by adapters/events.rs for EventSink::engine_state_changed;
+ *  *        first paint reads get_engine_state.
+ *  
+ */
+export type EngineStateChanged = {
+	state: EngineState,
+};
 
 /**
  * 
@@ -540,12 +802,22 @@ export type ErrorCode = "MICROPHONE_DENIED" | "ACCESSIBILITY_DENIED" |
  *  back yet. Distinct from Denied, which means the user already said no.
  *  See AppError::microphone_pending.
  */
-"MICROPHONE_PENDING" | "AUDIO_DEVICE_UNAVAILABLE" | "AUDIO_DEVICE_LOST" | 
+"MICROPHONE_PENDING" | 
+/**
+ *  System audio (the other side of a meeting) needs Screen & System Audio
+ *  Recording. See AppError::screen_recording_denied.
+ */
+"SCREEN_RECORDING_DENIED" | "AUDIO_DEVICE_UNAVAILABLE" | "AUDIO_DEVICE_LOST" | 
 /**
  *  The device opened and delivered pure silence — the capture path is
  *  broken rather than the room being quiet. See AppError::microphone_silent.
  */
-"MICROPHONE_SILENT" | "AUDIO_FORMAT_UNSUPPORTED" | "MODEL_MISSING" | "MODEL_DOWNLOAD_FAILED" | "MODEL_CHECKSUM_MISMATCH" | "ENGINE_NOT_READY" | "ENGINE_UNSUPPORTED_LANGUAGE" | "TRANSCRIPTION_FAILED" | "SESSION_ALREADY_ACTIVE" | "SESSION_NOT_FOUND" | "ILLEGAL_TRANSITION" | "FINALIZE_TIMEOUT" | "SECURE_INPUT_ACTIVE" | "INJECTION_FAILED" | "CLIPBOARD_UNAVAILABLE" | "HOTKEY_CONFLICT" | "HOTKEY_REGISTRATION_FAILED" | "INVALID_INPUT" | "NOT_FOUND" | "DATABASE" | "IO" | "NETWORK" | "INTERNAL";
+"MICROPHONE_SILENT" | "AUDIO_FORMAT_UNSUPPORTED" | "MODEL_MISSING" | "MODEL_DOWNLOAD_FAILED" | "MODEL_CHECKSUM_MISMATCH" | "ENGINE_NOT_READY" | "ENGINE_UNSUPPORTED_LANGUAGE" | "TRANSCRIPTION_FAILED" | "SESSION_ALREADY_ACTIVE" | "SESSION_NOT_FOUND" | "ILLEGAL_TRANSITION" | "FINALIZE_TIMEOUT" | "SECURE_INPUT_ACTIVE" | "INJECTION_FAILED" | "CLIPBOARD_UNAVAILABLE" | 
+/**
+ *  "Delete that" / "undo" was heard but the last paste may not be taken
+ *  back (none, too old, another app in front). The message says which.
+ */
+"VOICE_COMMAND_REFUSED" | "HOTKEY_CONFLICT" | "HOTKEY_REGISTRATION_FAILED" | "INVALID_INPUT" | "NOT_FOUND" | "DATABASE" | "IO" | "NETWORK" | "INTERNAL";
 
 /**
  * 
@@ -566,6 +838,55 @@ export type ExportFormat = "JSON" | "MARKDOWN" | "PLAIN_TEXT";
 
 export type ExportHistoryInput = {
 	format: ExportFormat,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: HelpArticle
+ *  * WHAT:  One article: its front matter and its parsed body.
+ *  * WHY:   `search_text` is the plain words of title, summary and body, built
+ *  *        once at load so search never re-walks the Markdown.
+ *  
+ */
+export type HelpArticle = {
+	id: string,
+	title: string,
+	summary: string,
+	section: HelpSection,
+	order: number,
+	body: MarkdownBlock[],
+};
+
+/**  `open_help` input: the article to show, by front-matter id. */
+export type HelpArticleInput = {
+	article_id: string,
+};
+
+/**  The whole Help center, sections in page order. */
+export type HelpCenter = {
+	sections: HelpSectionGroup[],
+};
+
+/**  `search_help` input: what the reader typed. */
+export type HelpSearchInput = {
+	query: string,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: HelpSection, help_section_title
+ *  * WHAT:  The five sections, in the order the Help page lists them.
+ *  * WHY:   The front matter writes them kebab-case (`getting-started`); the
+ *  *        title lives here so the page never hardcodes copy.
+ *  
+ */
+export type HelpSection = "GETTING_STARTED" | "FEATURES" | "PRIVACY" | "TROUBLESHOOTING" | "TIPS";
+
+/**  One section of the Help page with its articles in `order`. */
+export type HelpSectionGroup = {
+	section: HelpSection,
+	title: string,
+	articles: HelpArticle[],
 };
 
 /**
@@ -602,6 +923,17 @@ export type HotkeyDef = {
 	default: HotkeyBinding,
 	/**  The setting key holding the user's override, if it is rebindable. */
 	setting_key: string | null,
+};
+
+export type InsertTextInput = {
+	text: string,
+	/**
+	 *  Bundle id of the app to paste into; None pastes into whatever is in
+	 *  front unless that is Murmur.
+	 */
+	target: string | null,
+	/**  The held dictation this text settles, if it is one. */
+	session_id: SessionId | null,
 };
 
 export type KeyModifier = "COMMAND" | "CONTROL" | "OPTION" | "SHIFT";
@@ -722,6 +1054,42 @@ export type LiveTranscript = {
 	language: LanguageCode | null,
 	is_final: boolean,
 };
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: MarkdownBlock
+ *  * WHAT:  One block of a document.
+ *  * WHY:   List items hold inline content only — the subset our documents use —
+ *  *        which keeps the renderer flat and the parser small.
+ *  
+ */
+export type MarkdownBlock = { kind: "HEADING"; level: number; children: MarkdownInline[] } | { kind: "PARAGRAPH"; children: MarkdownInline[] } | { kind: "LIST"; ordered: boolean; start: number; items: MarkdownInline[][] } | { kind: "CODE_BLOCK"; language: string | null; code: string } | 
+/**  `> **Tip:** …` — the label is removed from the body and carried as `tone`. */
+{ kind: "CALLOUT"; tone: CalloutTone; children: MarkdownBlock[] } | { kind: "QUOTE"; children: MarkdownBlock[] } | { kind: "RULE" };
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: MarkdownInline
+ *  * WHAT:  A run of text inside a block.
+ *  
+ */
+export type MarkdownInline = { kind: "TEXT"; text: string } | { kind: "STRONG"; children: MarkdownInline[] } | { kind: "EMPHASIS"; children: MarkdownInline[] } | { kind: "CODE"; text: string } | { kind: "LINK"; to: MarkdownLink; children: MarkdownInline[] };
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: MarkdownLink
+ *  * WHAT:  Where a link goes, already vetted.
+ *  * WHY:   Only http(s) and mailto open outside the app, through the system
+ *  *        opener; `help:<id>` jumps to a Help article. Anything else
+ *  *        (javascript:, file:, relative paths) is not a link at all — its label
+ *  *        is kept as text.
+ *  
+ */
+export type MarkdownLink = 
+/**  A web page or mail address, opened in the user's browser / mail app. */
+{ kind: "EXTERNAL"; url: string } | 
+/**  Another Help article, by its front-matter id. */
+{ kind: "HELP"; article_id: string };
 
 /**
  * 
@@ -876,19 +1244,6 @@ export type ModelState = { kind: "NOT_DOWNLOADED" } | { kind: "DOWNLOADING"; rec
  */
 { kind: "OPTIMIZING" } | { kind: "READY" } | { kind: "FAILED"; message: string };
 
-/**
- * 
- *  * SOURCE OF TRUTH KEYWORDS: ModelStateChanged
- *  * WHAT:  A model's state changed — typically the flip from Verifying to Ready.
- *  * WHY:   The state a model is in is decided in three places that are nowhere
- *  *        near the UI: a hash completing on the background prepare thread, a
- *  *        download installing, and a removal. `list_models` is a fetch-once, so
- *  *        without this the model manager renders whatever was true when it
- *  *        mounted and never learns otherwise.
- *  * WHERE: Emitted by adapters/http_models/store.rs through the EventSink port;
- *  *        consumed by the model manager and onboarding.
- *  
- */
 export type ModelStateChanged = {
 	model_id: ModelId,
 	state: ModelState,
@@ -941,7 +1296,12 @@ export type OsPermission = "MICROPHONE" |
  *  Required for synthetic keystrokes. Its absence degrades paste to
  *  clipboard-only; it never blocks recording.
  */
-"ACCESSIBILITY";
+"ACCESSIBILITY" | 
+/**
+ *  "Screen & System Audio Recording". Required to hear the OTHER side of a
+ *  meeting (system audio through ScreenCaptureKit); dictation never needs it.
+ */
+"SCREEN_RECORDING";
 
 export type PermissionInput = {
 	permission: OsPermission,
@@ -979,6 +1339,27 @@ export type PermissionsChanged = {
 
 /**
  * 
+ *  * SOURCE OF TRUTH KEYWORDS: PillWordsChanged, pill_words_event, live_words,
+ *  *   show_live_words, pill_tail
+ *  * WHAT:  The words the pill should show beside its waveform right now, or None
+ *  *        when it shows none.
+ *  * WHY:   Not TranscriptUpdated again. That stream carries every session,
+ *  *        including the previous recording's tail decodes that overlap the next
+ *  *        one, and the chat window wants all of it. The pill wants only THIS
+ *  *        appearance's words, gated by `pill.show_live_words`, and the window's
+ *  *        width follows the same decision in Rust. Emitting the decision rather
+ *  *        than re-deriving it in the view keeps one owner for the rule and makes
+ *  *        the drawn words and the window width impossible to disagree.
+ *  * WHERE: Emitted by src-tauri/src/pill_words.rs; consumed by
+ *  *        src/app/pill/Pill.tsx.
+ *  
+ */
+export type PillWordsChanged = {
+	words: string | null,
+};
+
+/**
+ * 
  *  * SOURCE OF TRUTH KEYWORDS: PrivacyPane
  *  * WHAT:  The macOS System Settings privacy panes we deep-link into.
  *  * WHY:   A denied TCC permission cannot be re-prompted — the system dialog
@@ -988,7 +1369,9 @@ export type PermissionsChanged = {
  *  *        x-apple.systempreferences URL by the macOS adapter.
  *  
  */
-export type PrivacyPane = "MICROPHONE" | "ACCESSIBILITY";
+export type PrivacyPane = "MICROPHONE" | "ACCESSIBILITY" | 
+/**  Privacy & Security > Screen & System Audio Recording. */
+"SCREEN_RECORDING";
 
 export type PurgeHistoryInput = {
 	/**  0 means keep everything forever. */
@@ -1078,7 +1461,16 @@ export type SessionState =
 /**  Nothing is happening. The pill is not on screen. */
 { kind: "IDLE" } | 
 /**  Permission preflight passed, the device is opening. Sub-100ms normally. */
-{ kind: "ARMING" } | { kind: "RECORDING"; elapsed_ms: number } | 
+{ kind: "ARMING" } | { kind: "RECORDING"; elapsed_ms: number; 
+/**
+ * 
+ *          * SOURCE OF TRUTH KEYWORDS: warming, warming_up, queued_first_press
+ *          * The engine is still loading. Audio IS being captured and kept — the
+ *          * actor holds closed chunks until the engine is ready, then decodes
+ *          * them in order — so the pill says "warming up", not "try again".
+ *          
+ */
+warming: boolean } | 
 /**
  *  Escape armed. Audio is STILL being captured — nothing is torn down —
  *  which is what makes a second Escape resume with no gap.
@@ -1264,6 +1656,19 @@ export type StatsSummary = {
 	activity: ActivityDay[],
 	languages: LanguageCount[],
 	latency: LatencySummary[],
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: TextInsertion, insert_text_result
+ *  * WHAT:  Where an explicitly inserted text landed, and why it only reached
+ *  *        the clipboard when it did.
+ *  * WHERE: Returned by the insert_text command (session/review.rs).
+ *  
+ */
+export type TextInsertion = {
+	delivery: DeliveryKind,
+	reason: string | null,
 };
 
 /**

@@ -1,7 +1,8 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: SessionStateChanged, AudioLevelChanged,
  *   ModelDownloadProgress, OnboardingProgress, emit_state, TypedEvent,
- *   TranscriptUpdated, ConversationUpdated, MessageUpserted
+ *   TranscriptUpdated, ConversationUpdated, MessageUpserted, PillWordsChanged,
+ *   EngineStateChanged, ChatHoverChanged
  * WHAT:  Every event Rust pushes to the frontend, as typed structs.
  * WHY:   Rust owns domain state and PUSHES it. The frontend never polls and
  *        never keeps a second copy — so the pill cannot show a state the
@@ -19,7 +20,7 @@ use tauri_specta::Event;
 
 use crate::ipc::commands::system::PermissionReport;
 use crate::types::{
-    AudioLevel, Conversation, ConversationMessage, DeliveryKind, DownloadProgress, LiveTranscript,
+    AudioLevel, ChatHoverView, Conversation, ConversationMessage, DeliveryKind, DownloadProgress, LiveTranscript,
     ModelId, ModelState, SessionState,
 };
 
@@ -67,6 +68,26 @@ pub struct TranscriptDelivered {
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct TranscriptUpdated {
     pub transcript: LiveTranscript,
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: PillWordsChanged, pill_words_event, live_words,
+ *   show_live_words, pill_tail
+ * WHAT:  The words the pill should show beside its waveform right now, or None
+ *        when it shows none.
+ * WHY:   Not TranscriptUpdated again. That stream carries every session,
+ *        including the previous recording's tail decodes that overlap the next
+ *        one, and the chat window wants all of it. The pill wants only THIS
+ *        appearance's words, gated by `pill.show_live_words`, and the window's
+ *        width follows the same decision in Rust. Emitting the decision rather
+ *        than re-deriving it in the view keeps one owner for the rule and makes
+ *        the drawn words and the window width impossible to disagree.
+ * WHERE: Emitted by src-tauri/src/pill_words.rs; consumed by
+ *        src/app/pill/Pill.tsx.
+ */
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+pub struct PillWordsChanged {
+    pub words: Option<String>,
 }
 
 /**
@@ -141,6 +162,20 @@ pub struct ModelDownloadProgress {
  * WHERE: Emitted by adapters/http_models/store.rs through the EventSink port;
  *        consumed by the model manager and onboarding.
  */
+/**
+ * SOURCE OF TRUTH KEYWORDS: EngineStateChanged, engine_state_event, warming_up
+ * WHAT:  The transcription engine became Loading, Ready or Failed.
+ * WHY:   Pushed rather than polled (CLAUDE.md §7). The pill already learns
+ *        "warming" through SessionState; this is for every surface that has
+ *        to say whether dictation will transcribe at all — onboarding, Settings.
+ * WHERE: Emitted by adapters/events.rs for EventSink::engine_state_changed;
+ *        first paint reads get_engine_state.
+ */
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+pub struct EngineStateChanged {
+    pub state: crate::types::EngineState,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct ModelStateChanged {
     pub model_id: ModelId,
@@ -197,6 +232,18 @@ pub struct UpdateAvailable {
     pub version: String,
     pub current_version: String,
     pub notes: Option<String>,
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: ChatHoverChanged, chat_pin_event
+ * WHAT:  Hover-to-open was turned on or off, or the chat was pinned/unpinned.
+ * WHY:   The pin lives in Rust (overlay/hover.rs) because Rust decides when the
+ *        chat closes; the header only draws it.
+ * WHERE: Emitted by overlay/hover.rs; consumed by src/app/chat (useChatHover).
+ */
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+pub struct ChatHoverChanged {
+    pub hover: ChatHoverView,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]

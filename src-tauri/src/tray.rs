@@ -1,12 +1,12 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: install_tray, TrayMenu, MENU_VERSION, MENU_DASHBOARD,
- *   MENU_QUIT, show_dashboard, toggle_pill_window
+ *   MENU_HELP, MENU_QUIT, show_dashboard, show_dashboard_at, toggle_pill_window
  * WHAT:  The menu bar item: the only permanently visible part of Murmur, and
  *        the only way to reach the dashboard.
  * WHY:   The app has no Dock icon and no window on launch — it is invisible
  *        until summoned, which is the product. That makes this the sole
  *        affordance, so it has to carry everything a user needs: open the
- *        dashboard, and quit.
+ *        dashboard, get help, and quit.
  *
  *        `show_dashboard` does more than call `show()`, and the extra step is
  *        not optional. With LSUIElement set, the process is an accessory: a
@@ -24,9 +24,11 @@ use tauri::{AppHandle, Manager};
 
 use crate::bootstrap::DASHBOARD_WINDOW;
 use crate::error::{AppError, AppResult};
+use crate::registry::CapabilityKey;
 
 const MENU_VERSION: &str = "version";
 const MENU_DASHBOARD: &str = "dashboard";
+const MENU_HELP: &str = "help";
 const MENU_QUIT: &str = "quit";
 
 /**
@@ -47,6 +49,7 @@ pub fn install_tray(app: &AppHandle) -> AppResult<()> {
     .map_err(menu_error)?;
     let dashboard = MenuItem::with_id(app, MENU_DASHBOARD, "Open Murmur", true, None::<&str>)
         .map_err(menu_error)?;
+    let help = MenuItem::with_id(app, MENU_HELP, "Help", true, None::<&str>).map_err(menu_error)?;
     let separator = PredefinedMenuItem::separator(app).map_err(menu_error)?;
     let quit = MenuItem::with_id(app, MENU_QUIT, "Quit Murmur", true, Some("Cmd+Q"))
         .map_err(menu_error)?;
@@ -54,7 +57,7 @@ pub fn install_tray(app: &AppHandle) -> AppResult<()> {
     let version_separator = PredefinedMenuItem::separator(app).map_err(menu_error)?;
     let menu = Menu::with_items(
         app,
-        &[&version, &version_separator, &dashboard, &separator, &quit],
+        &[&version, &version_separator, &dashboard, &help, &separator, &quit],
     )
     .map_err(menu_error)?;
 
@@ -75,6 +78,7 @@ pub fn install_tray(app: &AppHandle) -> AppResult<()> {
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id().as_ref() {
             MENU_DASHBOARD => show_dashboard(app),
+            MENU_HELP => show_dashboard_at(app, CapabilityKey::Help, None),
             MENU_QUIT => app.exit(0),
             other => tracing::debug!(id = other, "unhandled tray menu item"),
         })
@@ -156,6 +160,38 @@ pub fn show_dashboard(app: &AppHandle) {
     }
 
     tracing::info!("dashboard opened");
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: show_dashboard_at, dashboard_deep_link, route_of
+ * WHAT:  Brings the dashboard to the front on a capability's page, optionally
+ *        at a section within it (`#/<route>/<section>`).
+ * WHY:   The page's route comes from that capability's NavDef in the registry,
+ *        never a string here, and the dashboard routes by URL hash, which is
+ *        addressable from outside the frontend (see use-hash-route.ts) — so a
+ *        deep link needs no event and no listener. The one owner of "open the
+ *        dashboard somewhere", shared by the bubble's Open Settings, the Help
+ *        menu item and an error's How to fix.
+ * WHERE: tray menu (Help), ipc/commands/overlays.rs (open_settings),
+ *        ipc/commands/help.rs (open_help).
+ */
+pub fn show_dashboard_at(app: &AppHandle, page: CapabilityKey, section: Option<&str>) {
+    show_dashboard(app);
+    let route = crate::registry::capability(page)
+        .and_then(|capability| capability.nav.as_ref())
+        .map(|nav| nav.route.clone());
+    let (Some(route), Some(window)) = (route, app.get_webview_window(DASHBOARD_WINDOW)) else {
+        tracing::warn!(page = page.as_str(), "no dashboard page to open");
+        return;
+    };
+    let hash = match section {
+        Some(section) => format!("/{route}/{section}"),
+        None => format!("/{route}"),
+    };
+    let script = format!("window.location.hash = {hash:?};");
+    if let Err(err) = window.eval(&script) {
+        tracing::warn!(error = %err, page = page.as_str(), "could not route the dashboard");
+    }
 }
 
 /**
@@ -340,6 +376,13 @@ struct PillMetrics {
      */
     width_failed: f64,
     height_failed: f64,
+    /**
+     * The recording pill once this appearance has live words to show
+     * (pill_words). Widened ONCE, when the first words arrive, and held for
+     * the rest of the dictation: the words box is fixed and fades its overflow,
+     * so new words never resize the window.
+     */
+    width_words: f64,
 }
 
 impl PillMetrics {
@@ -353,6 +396,7 @@ impl PillMetrics {
             height: read("--pill-height"),
             width_failed: read("--pill-width-failed"),
             height_failed: read("--pill-height-failed"),
+            width_words: read("--pill-width-words"),
         }
     }
 }
@@ -428,6 +472,8 @@ pub fn fit_pill_to_state(app: &AppHandle, state: &crate::types::SessionState) {
      */
     let appearing = !PILL_SHOWN.swap(true, Ordering::SeqCst);
     if appearing {
+        // A new pill arrives compact; only this appearance's words widen it.
+        crate::pill_words::on_appearance(app);
         let placement = app
             .cursor_position()
             .ok()
@@ -451,15 +497,46 @@ pub fn fit_pill_to_state(app: &AppHandle, state: &crate::types::SessionState) {
         return;
     };
 
-    // One size for every capture state, so nothing resizes while the user is
-    // talking. Failure is the only state that changes the window, because it is
-    // the only one carrying a sentence rather than an indicator.
-    let points = match state {
-        SessionState::Failed { .. } => (PILL.width_failed, PILL.height_failed),
-        _ => (PILL.width, PILL.height),
-    };
+    apply_pill_frame(app, placement, pill_points(state));
+}
 
-    apply_pill_frame(app, placement, points);
+/**
+ * SOURCE OF TRUTH KEYWORDS: pill_points, pill_width_words
+ * WHAT:  The pill's size in points for a state.
+ * WHY:   Failure carries a sentence and gets its box. Every capture state is
+ *        one size, except that the first live words of an appearance widen it
+ *        once to --pill-width-words (pill_words decides when). Nothing else
+ *        resizes while the user is talking.
+ * WHERE: fit_pill_to_state and refit_pill — the two ways into the one frame.
+ */
+fn pill_points(state: &crate::types::SessionState) -> (f64, f64) {
+    match state {
+        crate::types::SessionState::Failed { .. } => (PILL.width_failed, PILL.height_failed),
+        _ if crate::pill_words::has_words() => (PILL.width_words, PILL.height),
+        _ => (PILL.width, PILL.height),
+    }
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: refit_pill
+ * WHAT:  Re-applies the pill's frame for the state it is already showing, when
+ *        something other than session state (its live words) changes its size.
+ * WHY:   Not fit_pill_to_state: that one also decides APPEARANCE, and a words
+ *        event arriving after the pill was hidden must not mark it shown or
+ *        re-place it. A pill that is not up, or has no live state, is left alone.
+ * WHERE: pill_words::publish.
+ */
+pub fn refit_pill(app: &AppHandle) {
+    if !PILL_SHOWN.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(state) = LAST_LIVE_STATE.lock().ok().and_then(|s| s.clone()) else {
+        return;
+    };
+    let Some(placement) = PILL_PLACEMENT.lock().ok().and_then(|p| *p) else {
+        return;
+    };
+    apply_pill_frame(app, placement, pill_points(&state));
 }
 
 /**
@@ -484,7 +561,9 @@ fn pill_frame_on(
     scale: f64,
     pill_points: (f64, f64),
 ) -> ((i32, i32), (u32, u32)) {
-    let width = (pill_points.0 * scale).round() as i32;
+    // Never wider than the display, keeping the Dock gap at each side.
+    let side_room = monitor_size.0 as i32 - 2 * (PILL_ABOVE_DOCK_PT * scale).round() as i32;
+    let width = ((pill_points.0 * scale).round() as i32).min(side_room.max(1));
     let height = (pill_points.1 * scale).round() as i32;
     let inset = (PILL_BOTTOM_INSET_PT * scale).round() as i32;
     let dock_gap = (PILL_ABOVE_DOCK_PT * scale).round() as i32;
@@ -585,6 +664,22 @@ mod tests {
                 "{label}: wrong distance from the bottom edge"
             );
         }
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: pill_words_width_clamp
+     * WHAT:  The live-words pill never outgrows its display, and stays centred.
+     * WHY:   --pill-width-words is a design maximum, not a promise the screen
+     *        can keep; a narrow display must get a pill that still fits with
+     *        the Dock gap on both sides.
+     */
+    #[test]
+    fn a_words_pill_wider_than_the_display_is_clamped_and_centred() {
+        let (origin, size, scale) = ((0, 0), (300u32, 600u32), 1.0);
+        let ((x, _), (w, _)) = pill_frame_on(origin, size, 600, scale, (480.0, 36.0));
+        let margin = PILL_ABOVE_DOCK_PT as i32;
+        assert_eq!(w as i32, 300 - 2 * margin);
+        assert_eq!(x, margin);
     }
 
     /**

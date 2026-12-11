@@ -1,7 +1,8 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: MacosPermissions, check, request, open_privacy_pane,
- *   AXIsProcessTrusted, authorization_status, PRIVACY_PANE_URL
- * WHAT:  Reads and requests the two macOS grants Murmur needs, and deep-links
+ *   AXIsProcessTrusted, authorization_status, PRIVACY_PANE_URL,
+ *   CGPreflightScreenCaptureAccess, screen_recording_granted
+ * WHAT:  Reads and requests the macOS grants Murmur needs, and deep-links
  *        into System Settings when one has been denied.
  * WHY:   The single most important fact about TCC, and the reason this file is
  *        shaped the way it is: **a permission dialog appears exactly once per
@@ -18,6 +19,8 @@
  *            get denied — it CRASHES on first access.
  *          - Accessibility missing is not fatal at all. It only downgrades
  *            delivery to clipboard-only, which is a supported outcome.
+ *          - Screen Recording missing only takes away system audio (the other
+ *            side of a meeting). Dictation never needs it.
  * WHERE: Implements the PermissionProvider port; consumed by the command
  *        factory's preflight and by onboarding.
  */
@@ -36,6 +39,34 @@ const MICROPHONE_PANE_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
 const ACCESSIBILITY_PANE_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+/// "Screen & System Audio Recording" on macOS 15, "Screen Recording" before.
+/// The anchor has kept its name across the rename.
+const SCREEN_RECORDING_PANE_URL: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: SCREEN_RECORDING_ASKED, ask_once
+ * WHAT:  Whether this process has already called CGRequestScreenCaptureAccess.
+ * WHY:   Same trap as ACCESSIBILITY_ASKED: the preflight is a bare boolean, so
+ *        "never asked" and "refused" both read as not-granted, and a caller
+ *        that asks on every attempt would put a dialog up every time.
+ * WHERE: Read and set by `request`.
+ */
+static SCREEN_RECORDING_ASKED: AtomicBool = AtomicBool::new(false);
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: screen_recording_granted, CGPreflightScreenCaptureAccess
+ * WHAT:  Whether this process may capture the screen and system audio. Never
+ *        prompts.
+ * WHY:   Shared with the system-audio adapter, which checks it before opening a
+ *        stream so a missing grant is reported as the permission error (with
+ *        its deep link) rather than as an opaque ScreenCaptureKit failure.
+ * WHERE: MacosPermissions::check, adapters/macos/system_audio.
+ */
+pub(crate) fn screen_recording_granted() -> bool {
+    // SAFETY: a parameterless boolean query; non-prompting and thread-safe.
+    unsafe { CGPreflightScreenCaptureAccess() }
+}
 
 /**
  * SOURCE OF TRUTH KEYWORDS: ACCESSIBILITY_ASKED, ask_once
@@ -175,6 +206,16 @@ impl PermissionProvider for MacosPermissions {
         match permission {
             OsPermission::Microphone => Self::microphone_state(),
             OsPermission::Accessibility => Self::accessibility_state(),
+            // A bare boolean: "never asked" and "refused" are the same false.
+            // NotDetermined keeps `ensure` asking once; `request` decides
+            // whether a dialog is still possible.
+            OsPermission::ScreenRecording => {
+                if screen_recording_granted() {
+                    PermissionState::Granted
+                } else {
+                    PermissionState::NotDetermined
+                }
+            }
         }
     }
 
@@ -245,14 +286,31 @@ impl PermissionProvider for MacosPermissions {
                     PermissionState::Denied
                 })
             }
+            OsPermission::ScreenRecording => {
+                if screen_recording_granted() {
+                    return Ok(PermissionState::Granted);
+                }
+                // At most one dialog per run; see SCREEN_RECORDING_ASKED.
+                if SCREEN_RECORDING_ASKED.swap(true, Ordering::SeqCst) {
+                    return Ok(PermissionState::Denied);
+                }
+                // SAFETY: prompts on the first call for this bundle and
+                // signature, then only reports. Thread-safe.
+                //
+                // Returns false while the dialog is still on screen, and a grant
+                // made now applies only after the app is reopened, so false
+                // here is reported as Denied and the error says "reopen".
+                Ok(if unsafe { CGRequestScreenCaptureAccess() } {
+                    PermissionState::Granted
+                } else {
+                    PermissionState::Denied
+                })
+            }
         }
     }
 
     fn open_privacy_pane(&self, pane: PrivacyPane) -> AppResult<()> {
-        let url = match pane {
-            PrivacyPane::Microphone => MICROPHONE_PANE_URL,
-            PrivacyPane::Accessibility => ACCESSIBILITY_PANE_URL,
-        };
+        let url = pane_url(pane);
 
         // `open` is used rather than NSWorkspace so this stays a small, easily
         // audited surface — it is the documented way to reach a settings pane
@@ -268,6 +326,15 @@ impl PermissionProvider for MacosPermissions {
                 .with_detail(err)
             })?;
         Ok(())
+    }
+}
+
+/// The deep link for each pane. One match, so a new pane is one arm.
+fn pane_url(pane: PrivacyPane) -> &'static str {
+    match pane {
+        PrivacyPane::Microphone => MICROPHONE_PANE_URL,
+        PrivacyPane::Accessibility => ACCESSIBILITY_PANE_URL,
+        PrivacyPane::ScreenRecording => SCREEN_RECORDING_PANE_URL,
     }
 }
 
@@ -306,6 +373,10 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn CGPreflightPostEventAccess() -> bool;
     fn CGRequestPostEventAccess() -> bool;
+    /// Screen & System Audio Recording (macOS 10.15+). Preflight never
+    /// prompts; Request prompts once per bundle and signature.
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
 }
 
 /**
@@ -347,8 +418,19 @@ mod tests {
         // The important property: a status check is safe to call from the
         // command factory on every single IPC call.
         let provider = MacosPermissions::new();
-        let _ = provider.check(OsPermission::Microphone);
-        let _ = provider.check(OsPermission::Accessibility);
+        for permission in OsPermission::ALL {
+            let _ = provider.check(permission);
+        }
+    }
+
+    #[test]
+    fn screen_recording_check_never_reports_a_denial_it_cannot_know() {
+        // The preflight is a boolean; "refused" is indistinguishable from
+        // "never asked", so check must never claim Denied — that would stop
+        // `ensure` from asking the one time it can.
+        let state = MacosPermissions::new().check(OsPermission::ScreenRecording);
+        assert_ne!(state, PermissionState::Denied);
+        assert_eq!(state.is_granted(), screen_recording_granted());
     }
 
     #[test]
@@ -361,8 +443,10 @@ mod tests {
     }
 
     #[test]
-    fn both_panes_have_a_deep_link() {
-        assert!(MICROPHONE_PANE_URL.starts_with("x-apple.systempreferences:"));
-        assert!(ACCESSIBILITY_PANE_URL.starts_with("x-apple.systempreferences:"));
+    fn every_pane_has_a_deep_link() {
+        for permission in OsPermission::ALL {
+            assert!(pane_url(permission.pane()).starts_with("x-apple.systempreferences:"));
+        }
+        assert!(pane_url(PrivacyPane::ScreenRecording).ends_with("Privacy_ScreenCapture"));
     }
 }

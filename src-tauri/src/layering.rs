@@ -39,7 +39,7 @@ const SRC_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
  */
 const LAYER_ORDER: &[&[&str]] = &[
     // Infrastructure: knows about nothing above it.
-    &["config", "db", "error", "telemetry", "types"],
+    &["config", "content", "db", "error", "telemetry", "types"],
     // Contracts.
     &["ports"],
     // Implementations of those contracts.
@@ -49,7 +49,7 @@ const LAYER_ORDER: &[&[&str]] = &[
     // Domain.
     &["conversation", "pipeline", "services", "session"],
     // Boundary: allowed to see everything.
-    &["bootstrap", "ipc", "overlay", "tray"],
+    &["bootstrap", "ipc", "overlay", "pill_words", "tray"],
 ];
 
 /**

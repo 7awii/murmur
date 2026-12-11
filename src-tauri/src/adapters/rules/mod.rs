@@ -1,7 +1,7 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: RuleEnhancer, enhance, RULE_ORDER, text
- * WHAT:  The deterministic TextEnhancer: applies the rules in text.rs in a
- *        fixed order.
+ * WHAT:  The deterministic TextEnhancer: applies the rules in text.rs and
+ *        spoken_commands.rs in a fixed order.
  * WHY:   The ORDER is the design, and it is not arbitrary:
  *          1. whitespace first, so every later rule can assume single spaces;
  *          2. spoken commands next, because they INSERT punctuation that later
@@ -23,6 +23,7 @@
  * WHERE: Implements the TextEnhancer port; called by pipeline/deliver.rs.
  */
 
+pub mod spoken_commands;
 pub mod text;
 
 use crate::error::AppResult;
@@ -59,7 +60,7 @@ impl TextEnhancer for RuleEnhancer {
 
         // 2. Spoken formatting: inserts punctuation and newlines.
         if context.expand_spoken_commands {
-            out = text::expand_spoken_commands(&out, language);
+            out = spoken_commands::expand_spoken_commands(&out, language);
         }
 
         // 3. Fillers, before the dictionary can try to match across one.
@@ -185,6 +186,18 @@ mod tests {
             out.to_lowercase().contains("um") && out.to_lowercase().contains("comma"),
             "language-specific rules must not fire on another language: got {out:?}"
         );
+    }
+
+    #[test]
+    fn an_arabic_transcript_gets_arabic_commands_and_punctuation() {
+        let enhancer = RuleEnhancer::new();
+        let mut ctx = context();
+        ctx.language = Some(LanguageCode("ar".into()));
+
+        let out = enhancer
+            .enhance("مرحبا فاصلة هل أنت بخير علامة استفهام سطر جديد شكرا", &ctx)
+            .expect("enhance");
+        assert_eq!(out, "مرحبا، هل أنت بخير؟\nشكرا.");
     }
 
     #[test]

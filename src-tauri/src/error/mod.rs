@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: AppError, AppResult, ErrorCode, ErrorAction,
- *   PrivacyPane, recoverable, into_app_error, ErrorSurface
+ *   PrivacyPane, recoverable, into_app_error, ErrorSurface, help_article
  * WHAT:  The single error type that crosses the IPC boundary, its stable code
  *        enum, and the actionable next step the UI can offer for each one.
  * WHY:   One error surface in the UI instead of forty. Every failure the user
@@ -40,6 +40,9 @@ pub enum ErrorCode {
     /// back yet. Distinct from Denied, which means the user already said no.
     /// See AppError::microphone_pending.
     MicrophonePending,
+    /// System audio (the other side of a meeting) needs Screen & System Audio
+    /// Recording. See AppError::screen_recording_denied.
+    ScreenRecordingDenied,
 
     // ── Audio ────────────────────────────────────────────────────────────
     AudioDeviceUnavailable,
@@ -67,6 +70,9 @@ pub enum ErrorCode {
     SecureInputActive,
     InjectionFailed,
     ClipboardUnavailable,
+    /// "Delete that" / "undo" was heard but the last paste may not be taken
+    /// back (none, too old, another app in front). The message says which.
+    VoiceCommandRefused,
 
     // ── Hotkeys ──────────────────────────────────────────────────────────
     HotkeyConflict,
@@ -79,6 +85,59 @@ pub enum ErrorCode {
     Io,
     Network,
     Internal,
+}
+
+impl ErrorCode {
+    /**
+     * SOURCE OF TRUTH KEYWORDS: help_article, error_help_article, how_to_fix
+     * WHAT:  The Help article that explains how to fix this kind of failure,
+     *        by front-matter id, or None when there is nothing to explain.
+     * WHY:   Decided once, here, beside the code — so every error surface in
+     *        every window offers the same "How to fix" without a second map.
+     *        Exhaustive on purpose: a new code must choose. Internal
+     *        bookkeeping failures (a stale id, an illegal transition) are not
+     *        something a user can act on, so they have no article.
+     *        `every_error_article_exists` (content/help) fails the build when
+     *        an id here has no file in help/.
+     * WHERE: Copied onto AppError::help_article by AppError::new; read by
+     *        components/global/error-surface.
+     */
+    pub fn help_article(self) -> Option<&'static str> {
+        match self {
+            ErrorCode::MicrophoneDenied
+            | ErrorCode::MicrophonePending
+            | ErrorCode::AudioDeviceUnavailable
+            | ErrorCode::AudioDeviceLost
+            | ErrorCode::MicrophoneSilent
+            | ErrorCode::AudioFormatUnsupported => Some("microphone-problems"),
+            ErrorCode::AccessibilityDenied => Some("accessibility-after-update"),
+            ErrorCode::ScreenRecordingDenied => Some("screen-recording"),
+            ErrorCode::SecureInputActive
+            | ErrorCode::InjectionFailed
+            | ErrorCode::ClipboardUnavailable => Some("paste-problems"),
+            ErrorCode::VoiceCommandRefused => Some("voice-commands"),
+            ErrorCode::ModelMissing
+            | ErrorCode::ModelDownloadFailed
+            | ErrorCode::ModelChecksumMismatch
+            | ErrorCode::EngineNotReady
+            | ErrorCode::EngineUnsupportedLanguage
+            | ErrorCode::Network => Some("model-problems"),
+            ErrorCode::TranscriptionFailed | ErrorCode::FinalizeTimeout => {
+                Some("transcription-problems")
+            }
+            ErrorCode::HotkeyConflict | ErrorCode::HotkeyRegistrationFailed => {
+                Some("hotkey-problems")
+            }
+            ErrorCode::Database | ErrorCode::Io | ErrorCode::Internal => {
+                Some("something-went-wrong")
+            }
+            ErrorCode::SessionAlreadyActive
+            | ErrorCode::SessionNotFound
+            | ErrorCode::IllegalTransition
+            | ErrorCode::InvalidInput
+            | ErrorCode::NotFound => None,
+        }
+    }
 }
 
 /**
@@ -95,6 +154,8 @@ pub enum ErrorCode {
 pub enum PrivacyPane {
     Microphone,
     Accessibility,
+    /// Privacy & Security > Screen & System Audio Recording.
+    ScreenRecording,
 }
 
 /**
@@ -138,6 +199,8 @@ pub struct AppError {
     /// False means the session or operation is over; true means try again.
     pub recoverable: bool,
     pub action: Option<ErrorAction>,
+    /// The Help article id behind "How to fix"; set from the code.
+    pub help_article: Option<String>,
     /// Underlying cause. Logged, never rendered.
     pub detail: Option<String>,
 }
@@ -150,6 +213,7 @@ impl AppError {
             message: message.into(),
             recoverable: false,
             action: None,
+            help_article: code.help_article().map(str::to_string),
             detail: None,
         }
     }
@@ -210,6 +274,30 @@ impl AppError {
         .recoverable()
         .with_action(ErrorAction::OpenPrivacyPane {
             pane: PrivacyPane::Accessibility,
+        })
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: screen_recording_denied, system_audio_permission
+     * WHAT:  System audio cannot be captured without Screen & System Audio
+     *        Recording.
+     * WHY:   One error for "never asked" and "refused": macOS exposes only a
+     *        granted/not-granted boolean for this grant, so the two cannot be
+     *        told apart. The first request shows the dialog; after that the
+     *        pane is the only way. The grant also only takes effect after the
+     *        app is reopened, which the message says so a correct grant is not
+     *        mistaken for a broken one.
+     * WHERE: The factory preflight for capabilities that require
+     *        OsPermission::ScreenRecording, and the system-audio adapter.
+     */
+    pub fn screen_recording_denied() -> Self {
+        Self::new(
+            ErrorCode::ScreenRecordingDenied,
+            "Murmur needs Screen & System Audio Recording to hear the other side of your meetings. Allow it in System Settings, then reopen Murmur.",
+        )
+        .recoverable()
+        .with_action(ErrorAction::OpenPrivacyPane {
+            pane: PrivacyPane::ScreenRecording,
         })
     }
 

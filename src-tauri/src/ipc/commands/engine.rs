@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: list_languages, get_engine_capabilities,
- *   copy_text, CopyTextInput
+ *   copy_text, CopyTextInput, get_engine_state
  * WHAT:  What the selected engine can do, the language picker's contents, and
  *        a clipboard write the frontend can call.
  * WHY:   `get_engine_capabilities` is what makes `SettingDef::requires_engine`
@@ -24,7 +24,7 @@ use crate::error::{AppError, ErrorCode};
 use crate::ipc::context::AppState;
 use crate::ipc::factory::{execute, CommandSpec, Validate};
 use crate::registry::CapabilityKey;
-use crate::types::{language_options, EngineCapabilities, LanguageOption};
+use crate::types::{language_options, EngineCapabilities, EngineState, LanguageOption};
 
 const CAPABILITIES: CommandSpec =
     CommandSpec::new("get_engine_capabilities", CapabilityKey::Models);
@@ -36,6 +36,25 @@ pub async fn get_engine_capabilities(
 ) -> Result<EngineCapabilities, AppError> {
     execute(&state, CAPABILITIES, (), |ctx, ()| async move {
         Ok(ctx.ports().engine.capabilities())
+    })
+    .await
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: get_engine_state
+ * WHAT:  Whether the engine is Loading, Ready or Failed, for first paint.
+ * WHY:   Read once on mount; every change after that arrives on
+ *        EngineStateChanged. The value is AppState's cache, written by
+ *        session/engine_state.rs in the same step as the event.
+ * WHERE: Any surface that has to say whether dictation will transcribe yet.
+ */
+const ENGINE_STATE: CommandSpec = CommandSpec::new("get_engine_state", CapabilityKey::Models);
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_engine_state(state: State<'_, AppState>) -> Result<EngineState, AppError> {
+    execute(&state, ENGINE_STATE, (), |ctx, ()| async move {
+        Ok(ctx.state.current_engine_state())
     })
     .await
 }

@@ -1,6 +1,6 @@
 [package]
 name = "murmur"
-version = "0.3.0"
+version = "0.3.1"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
@@ -59,6 +59,9 @@ earshot = "1.2.2"
 arboard = "3.6.1"
 sha2 = "0.11.0"
 hex = "0.4.3"
+# Grapheme clusters: "delete that" removes what one Backspace removes per
+# character. Already in the lockfile through tauri; no new code is pulled.
+unicode-segmentation = "1.13.3"
 tauri-plugin-global-shortcut = "2.3.2"
 tauri-plugin-autostart = "2.5.1"
 tauri-plugin-process = "2.3.1"
@@ -81,6 +84,14 @@ objc2 = "0.6.4"
 objc2-app-kit = "0.3.2"
 objc2-av-foundation = { version = "0.3.2", features = ["AVCaptureDevice", "AVMediaFormat"] }
 objc2-foundation = "0.3.2"
+# System audio for meetings (ticket #33): ScreenCaptureKit audio output, read
+# out of CoreMedia sample buffers. Same objc2 0.3 family as above; only the
+# features the system-audio adapter touches.
+objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = ["std", "SCShareableContent", "SCStream", "block2", "dispatch2", "objc2-core-media", "objc2-core-graphics"] }
+objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMSampleBuffer", "CMFormatDescription", "CMBlockBuffer", "CMTime", "objc2-core-audio-types"] }
+objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
+objc2-core-foundation = "0.3.2"
+dispatch2 = "0.3.1"
 
 [dev-dependencies]
 tokio = { version = "1.53.1", features = ["rt", "macros"] }

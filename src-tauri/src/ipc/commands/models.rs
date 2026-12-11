@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: list_models, download_model, delete_model,
- *   get_model_status, ModelIdInput
+ *   get_model_status, ModelIdInput, re_prepare_after_download
  * WHAT:  The model manager: what is available, what is on disk, and downloading
  *        or removing it.
  * WHY:   Download is Exclusive so two concurrent calls cannot write the same
@@ -127,6 +127,12 @@ pub async fn download_model(
 ) -> Result<String, AppError> {
     execute(&state, DOWNLOAD, input, |ctx, input| async move {
         let path = ctx.ports().models.ensure(&input.model_id).await?;
+        // The engine was built around the active model's path at launch. On a
+        // first run that file did not exist yet, so the launch warm-up gave up;
+        // now it does, so warm the engine instead of waiting for a restart.
+        if input.model_id == ctx.state.active_model {
+            ctx.state.session_context().engine_announcer().spawn_prepare();
+        }
         Ok(path.to_string_lossy().into_owned())
     })
     .await

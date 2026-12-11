@@ -73,7 +73,8 @@ impl LiveText<'_> {
      *        and the enabled dictionary.
      * WHY:   Built from the per-session settings snapshot, never re-read, so a
      *        setting changed mid-recording cannot make the live text and the
-     *        paste disagree.
+     *        paste disagree. `language` is the SOURCE language; the rules get
+     *        the language of the TEXT, which is English when translating.
      */
     fn enhance_context(
         &self,
@@ -81,7 +82,7 @@ impl LiveText<'_> {
         language: Option<LanguageCode>,
     ) -> EnhanceContext {
         EnhanceContext {
-            language,
+            language: settings.output.text_language(language),
             dictionary: services::dictionary::enabled_entries(self.db).unwrap_or_default(),
             strip_fillers: settings.strip_fillers,
             expand_spoken_commands: settings.spoken_commands,
@@ -182,5 +183,46 @@ impl LiveText<'_> {
     /// the module WHY for why this is an empty final event rather than nothing.
     pub fn publish_discarded(&self, session_id: &SessionId) {
         self.publish_final(session_id, String::new(), None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapters::rules::RuleEnhancer;
+    use crate::ports::events::NullEventSink;
+    use crate::types::TranscriptOutput;
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: translated_text_gets_english_rules
+     * WHAT:  An Arabic session translated to English is enhanced with the
+     *        English rules; untranslated, the same text is left alone.
+     * WHY:   The session's language stays the SOURCE ("ar") for history and
+     *        stats, and every English-only rule skips a non-English language.
+     *        Without the text_language split, filler stripping and spoken
+     *        commands would silently never fire on translated output.
+     */
+    #[test]
+    fn translated_text_is_enhanced_with_the_english_rules() {
+        let db = Database::open_in_memory().expect("in-memory db");
+        let enhancer = RuleEnhancer::new();
+        let conversations = ConversationFeed::new();
+        let live = LiveText {
+            db: &db,
+            enhancer: &enhancer,
+            events: &NullEventSink,
+            conversations: &conversations,
+        };
+        let mut settings = SessionSettings::defaults();
+        settings.strip_fillers = true;
+        let spoken = || Some(LanguageCode("ar".into()));
+
+        settings.output = TranscriptOutput::English;
+        let translated = live.render_text("um hello there", &settings, spoken());
+        assert!(!translated.to_lowercase().contains("um"), "got {translated:?}");
+
+        settings.output = TranscriptOutput::Original;
+        let original = live.render_text("um hello there", &settings, spoken());
+        assert!(original.to_lowercase().contains("um"), "got {original:?}");
     }
 }

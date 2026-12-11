@@ -1,6 +1,7 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: SessionActor, run, apply_effect, handle_capture,
- *   handle_decode, finalize, EVENT_QUEUE_DEPTH, TICK_INTERVAL
+ *   handle_decode, finalize, EVENT_QUEUE_DEPTH, TICK_INTERVAL, held_audio,
+ *   awaiting_warmup, sync_engine_state, release_held
  * WHAT:  The single task that owns the recording FSM and performs its effects.
  *        Everything else sends it messages.
  * WHY:   One owner, reached only by a bounded channel — never an
@@ -35,11 +36,14 @@ use crate::ports::engine::TranscribeRequest;
 use crate::ports::permissions::{OsPermission, PermissionState};
 use crate::services;
 use crate::telemetry::{now_ms, LatencyRecorder};
-use crate::types::{LanguageCode, LanguageHint, LatencyStage, SessionId, SessionState};
+use crate::types::{
+    AudioChunk, LanguageCode, LanguageHint, LatencyStage, SessionId, SessionState,
+};
 
 use super::delivery::{FinishedRecording, PendingDelivery};
 use super::machine::{Effect, SessionEvent, SessionMachine};
 use super::settings_view::{adaptive_finalize_ms, SessionSettings};
+use super::warmup::HeldAudio;
 
 /// Bounded, so a wedged actor is a visible failure rather than growing memory.
 pub const EVENT_QUEUE_DEPTH: usize = 64;
@@ -165,6 +169,24 @@ pub struct SessionActor {
     /// Taken by `run`, which spawns the worker. See the note on `new` for why
     /// it is not spawned at construction.
     delivery_rx: Option<mpsc::Receiver<FinishedRecording>>,
+
+    /// Closed chunks waiting for the engine to warm, oldest first. Counted in
+    /// `outstanding`, so a recording stopped during warm-up is not finished
+    /// before its words have even reached the worker. See session/warmup.rs.
+    held: HeldAudio,
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: awaiting_warmup
+     * WHAT:  Stopped recordings whose decode deadline cannot be sized yet,
+     *        because their audio is held and the engine's speed is unknown.
+     * WHY:   Their wait for the engine is bounded by a WarmupTimedOut; the
+     *        decode deadline is armed only once the engine is ready and the
+     *        realtime factor is real. Two timers, two events, so an old
+     *        warm-up timer can never finish a recording that is now decoding.
+     * WHERE: Filled by hand_off_to_delivery; drained by release_after_warmup,
+     *        fail_waiting and the WarmupTimedOut intercept in dispatch.
+     */
+    awaiting_warmup: std::collections::HashSet<SessionId>,
 }
 
 impl SessionActor {
@@ -193,13 +215,19 @@ impl SessionActor {
         settings: SessionSettings,
     ) -> Self {
         let (deliveries, delivery_rx) = mpsc::channel(DELIVERY_QUEUE_DEPTH);
+        let mut machine = SessionMachine::new(settings.cancel_countdown_ms);
+        // Seeded from the announced state; EngineReady/EngineFailed and the
+        // reconcile on each press keep it current from here on.
+        machine.set_engine_state(ctx.current_engine_state());
 
         Self {
+            held: HeldAudio::default(),
+            awaiting_warmup: std::collections::HashSet::new(),
             delivery_rx: Some(delivery_rx),
             pending: std::collections::HashMap::new(),
             in_flight: std::collections::HashMap::new(),
             deliveries,
-            machine: SessionMachine::new(settings.cancel_countdown_ms),
+            machine,
             chunker: Chunker::new(),
             assembler: Assembler::new(),
             latency: Arc::new(LatencyRecorder::new()),
@@ -298,6 +326,31 @@ impl SessionActor {
             return;
         }
 
+        /*
+         * SOURCE OF TRUTH KEYWORDS: warm_up_wait_expired
+         * The engine did not warm inside this stopped recording's finalize
+         * deadline. Its words can never be decoded, and that IS a failure the
+         * person must see — unlike the press itself, which no longer is one.
+         */
+        if let SessionEvent::WarmupTimedOut(session_id) = &event {
+            if self.awaiting_warmup.contains(session_id) {
+                let err = self.machine.engine().failure().unwrap_or_else(|| {
+                    AppError::new(
+                        ErrorCode::EngineNotReady,
+                        "Murmur was still starting up and could not transcribe that recording.",
+                    )
+                    .recoverable()
+                    .with_action(crate::error::ErrorAction::Retry)
+                });
+                self.fail_waiting(session_id.clone(), err);
+            }
+            return;
+        }
+
+        if matches!(event, SessionEvent::StartRequested) {
+            self.sync_engine_state().await;
+        }
+
         // Taken BEFORE the transition, because handle() consumes the event, and
         // only recorded if the transition is legal — a stamp from a press the
         // FSM rejected is not a latency anyone experienced.
@@ -358,8 +411,8 @@ impl SessionActor {
                 // Only capture-side failures reach here now; a delivered
                 // recording writes its own row from the delivery worker.
                 if let SessionState::Failed { code, message } = self.machine.state() {
-                    crate::session::delivery::persist_capture_failure(
-                        &self.ctx,
+                    crate::session::delivery_record::persist_capture_failure(
+                        &self.ctx.db,
                         &session_id,
                         &self.latency,
                         *code,
@@ -370,6 +423,36 @@ impl SessionActor {
                 }
             }
             Effect::EmitState => self.emit_state(),
+            Effect::ReleaseHeldAudio => self.release_after_warmup().await,
+            Effect::DropHeldAudio => self.drop_held_audio(),
+        }
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: sync_engine_state, reconcile_on_press
+     * WHAT:  Brings the machine's engine state up to the announced one.
+     * WHY:   The announcement is a `try_send`; if the inbox was full the event
+     *        is gone. Reading the cache on every press means the worst a lost
+     *        event costs is one recording that warms longer than it needed to.
+     * WHERE: dispatch, before every StartRequested.
+     */
+    async fn sync_engine_state(&mut self) {
+        let announced = self.ctx.current_engine_state();
+        if announced == *self.machine.engine() {
+            return;
+        }
+        let event = match announced.failure() {
+            Some(err) => SessionEvent::EngineFailed(err),
+            None if announced.is_ready() => SessionEvent::EngineReady,
+            None => {
+                self.machine.set_engine_state(announced);
+                return;
+            }
+        };
+        if let Ok(transition) = self.machine.handle(event) {
+            for effect in transition.effects {
+                self.apply_effect(effect).await;
+            }
         }
     }
 
@@ -406,6 +489,12 @@ impl SessionActor {
         // and so the app that had focus when the hotkey fired is the one whose
         // profile applies.
         self.settings = SessionSettings::load_for_app(&self.ctx.db, app_bundle_id.as_deref());
+        // Translate to English only when the loaded model can, so a model
+        // switch cannot leave English rules running over untranslated text.
+        self.settings.output = self
+            .settings
+            .output
+            .supported_by(&self.ctx.ports.engine.capabilities());
         self.machine.set_cancel_countdown_ms(self.settings.cancel_countdown_ms);
         self.machine
             .set_discard_on_escape(self.settings.discard_on_escape);
@@ -456,24 +545,17 @@ impl SessionActor {
             return;
         }
 
-        // The engine warms on a background thread at launch, and that takes a
-        // few seconds — model load plus a hash of a 574MB file. Someone who
-        // launches Murmur and immediately presses the hotkey would otherwise
-        // record happily, decode into nothing, and be handed silence with no
-        // explanation. Failing fast with a sentence they can act on is far
-        // better than a recording that quietly produces no words.
-        if !self.ctx.ports.engine.is_ready() {
-            let err = AppError::new(
-                ErrorCode::EngineNotReady,
-                "Murmur is still starting up. Try again in a moment.",
-            )
-            .recoverable()
-            .with_action(crate::error::ErrorAction::Retry);
-
-            let _ = self.ctx.session.send(SessionEvent::ArmingFailed(err)).await;
-            return;
-        }
-
+        /*
+         * SOURCE OF TRUTH KEYWORDS: no_engine_gate_here, queued_first_press
+         * There is deliberately NO engine-readiness check here any more. The
+         * engine warms for a few seconds after launch, and refusing the press
+         * ("still starting up, try again") wrote a failed History row and
+         * taught a new user that the key does not work. Capture does not need
+         * the engine: the recording starts at once, its chunks are held in
+         * `held` until EngineReady, and the machine shows `warming`. An engine
+         * that has actually FAILED is refused in the machine, before this
+         * runs, with the engine's own reason.
+         */
         let timer = self.latency.stage_timer(LatencyStage::DeviceOpen);
         let (tx, rx) = mpsc::channel(EVENT_QUEUE_DEPTH);
 
@@ -514,6 +596,7 @@ impl SessionActor {
     /// the same step. No tombstone, no purge job to trust.
     fn destroy(&mut self, session_id: SessionId) {
         self.in_flight.remove(&session_id);
+        self.held.remove_session(&session_id);
         self.chunker.clear();
         self.assembler.clear();
         self.started_at = None;
@@ -534,7 +617,9 @@ impl SessionActor {
                 if let Some(chunk) = self.chunker.push(&samples) {
                     let request = self.transcribe_request();
                     if let Some(session_id) = self.machine.session_id().cloned() {
-                        if self.worker.submit(chunk, request, session_id.clone()) {
+                        if self.must_hold() {
+                            self.hold(chunk, request, session_id);
+                        } else if self.worker.submit(chunk, request, session_id.clone()) {
                             *self.in_flight.entry(session_id).or_default() += 1;
                         }
                     }
@@ -575,6 +660,8 @@ impl SessionActor {
         if let Some(count) = self.in_flight.get_mut(&decode.session_id) {
             *count = count.saturating_sub(1);
         }
+        // A slot just freed: feed the next held chunk before anything else.
+        self.release_held();
 
         // Pin the language once the ASR worker has locked it — see the field
         // comment. The worker owns that decision (a settled verdict over enough
@@ -652,9 +739,10 @@ impl SessionActor {
         }
     }
 
-    /// Decodes this recording has queued and not yet had back.
+    /// Decodes this recording has queued and not yet had back, plus chunks
+    /// still held for the engine — both are words it is waiting on.
     fn outstanding(&self, session_id: &SessionId) -> usize {
-        self.in_flight.get(session_id).copied().unwrap_or(0)
+        self.in_flight.get(session_id).copied().unwrap_or(0) + self.held.count_for(session_id)
     }
 
     /**
@@ -711,10 +799,40 @@ impl SessionActor {
         // missing, which is worse because they still look like measurements.
         self.latency = Arc::new(LatencyRecorder::new());
 
-        // Everything still to decode: the tail, plus any interior chunk not yet
-        // back (sized at the chunker's maximum, since its length is not kept).
+        /*
+         * SOURCE OF TRUTH KEYWORDS: stop_before_ready
+         * While anything is held, the tail joins the back of the held queue —
+         * submitting it directly would let it overtake the words in front of
+         * it. If the engine is not ready at all, the recording waits for it,
+         * bounded by its own finalize deadline (WarmupTimedOut); the decode
+         * deadline is armed once the engine is ready. See awaiting_warmup.
+         */
+        let tail = match tail {
+            Some(tail) if self.must_hold() => {
+                self.hold(tail, request.clone(), session_id.clone());
+                None
+            }
+            other => other,
+        };
+        if !self.machine.engine().is_ready() && self.held.count_for(&session_id) > 0 {
+            let deadline = Duration::from_millis(adaptive_finalize_ms(
+                pending.settings.finalize_timeout_ms,
+                self.ctx.ports.engine.capabilities().realtime_factor,
+                self.held.ms_through(&session_id),
+            ));
+            self.pending.insert(session_id.clone(), pending);
+            self.awaiting_warmup.insert(session_id.clone());
+            self.arm_timer(deadline, SessionEvent::WarmupTimedOut(session_id));
+            return;
+        }
+
+        // Everything still to decode: the tail, anything held in front of it,
+        // plus any interior chunk not yet back (sized at the chunker's maximum,
+        // since its length is not kept).
         let audio_to_decode_ms = tail.as_ref().map_or(0, |t| t.duration_ms())
-            + self.outstanding(&session_id) as u64 * self.chunker.limits().max_ms;
+            + self.held.ms_through(&session_id)
+            + self.in_flight.get(&session_id).copied().unwrap_or(0) as u64
+                * self.chunker.limits().max_ms;
         let realtime_factor = self.ctx.ports.engine.capabilities().realtime_factor;
         let deadline = Duration::from_millis(adaptive_finalize_ms(
             pending.settings.finalize_timeout_ms,
@@ -749,17 +867,137 @@ impl SessionActor {
          * is still outstanding and fires into the actor's own inbox, which by
          * then is free.
          */
+        self.arm_timer(deadline, SessionEvent::DeliveryTimedOut(session_id));
+    }
+
+    /// Sends `event` to this actor's own inbox after `deadline`.
+    fn arm_timer(&self, deadline: Duration, event: SessionEvent) {
         let session = self.ctx.session.clone();
         tokio::spawn(async move {
             tokio::time::sleep(deadline).await;
-            let _ = session.send(SessionEvent::DeliveryTimedOut(session_id)).await;
+            let _ = session.send(event).await;
         });
+    }
+
+    /// Whether a closed chunk must be held rather than submitted: the engine
+    /// is not ready, or older held audio has not reached the worker yet.
+    fn must_hold(&self) -> bool {
+        !self.machine.engine().is_ready() || !self.held.is_empty()
+    }
+
+    fn hold(&mut self, chunk: AudioChunk, request: TranscribeRequest, session_id: SessionId) {
+        if let Some(lost) = self.held.hold(chunk, request, session_id) {
+            tracing::warn!(session_id = %lost, "held audio exceeded its bound during warm-up");
+        }
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: release_held
+     * WHAT:  Offers held chunks to the worker while it has room, counting each
+     *        one queued as in flight for its recording.
+     * WHY:   Called whenever room may have appeared — on EngineReady, after
+     *        every decode, on the tick — because the worker's queue is three
+     *        deep and a warm-up backlog is longer than that.
+     * WHERE: release_after_warmup, handle_decode, on_tick.
+     */
+    fn release_held(&mut self) {
+        if self.held.is_empty() || !self.machine.engine().is_ready() {
+            return;
+        }
+        for session_id in self.held.release(&self.worker) {
+            *self.in_flight.entry(session_id).or_default() += 1;
+        }
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: release_after_warmup, engine_ready_flush
+     * WHAT:  The engine is ready: arm a real decode deadline for every stopped
+     *        recording that was waiting on it, then start feeding the worker.
+     * WHY:   Deadlines are sized now, not at the stop, because only now is the
+     *        realtime factor measured — and each covers everything held in
+     *        front of that recording, since it decodes after all of it.
+     * WHERE: The ReleaseHeldAudio effect.
+     */
+    async fn release_after_warmup(&mut self) {
+        let realtime_factor = self.ctx.ports.engine.capabilities().realtime_factor;
+        let waiting: Vec<SessionId> = self.awaiting_warmup.drain().collect();
+        for session_id in waiting {
+            let Some(pending) = self.pending.get(&session_id) else {
+                continue;
+            };
+            let deadline = Duration::from_millis(adaptive_finalize_ms(
+                pending.settings.finalize_timeout_ms,
+                realtime_factor,
+                self.held.ms_through(&session_id),
+            ));
+            self.arm_timer(deadline, SessionEvent::DeliveryTimedOut(session_id));
+        }
+        self.release_held();
+
+        // Only reachable if the worker is gone and the held audio went with it.
+        let settled: Vec<SessionId> = self
+            .pending
+            .keys()
+            .filter(|id| self.outstanding(id) == 0)
+            .cloned()
+            .collect();
+        for session_id in settled {
+            if let Some(pending) = self.pending.remove(&session_id) {
+                self.finish(pending).await;
+            }
+        }
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: drop_held_audio, engine_failed_waiting
+     * WHAT:  The engine failed: held audio will never decode. Drops it, and
+     *        fails every stopped recording that was waiting on it.
+     * WHY:   A clear failure with the engine's reason, written to History —
+     *        rather than an empty delivery that looks like silence. The live
+     *        recording, if any, is failed by the machine itself.
+     * WHERE: The DropHeldAudio effect.
+     */
+    fn drop_held_audio(&mut self) {
+        let err = self.machine.engine().failure().unwrap_or_else(|| {
+            AppError::new(ErrorCode::EngineNotReady, "The transcription model is not available.")
+        });
+        let mut affected = self.held.drain_sessions();
+        affected.extend(self.awaiting_warmup.drain());
+        for session_id in affected {
+            self.fail_waiting(session_id, err.clone());
+        }
+    }
+
+    /// Ends a stopped recording that could not be decoded: a failed row, an
+    /// empty final transcript event, and the reason on the pill if nothing
+    /// else is happening (DeliveryFailed is only legal from Idle).
+    fn fail_waiting(&mut self, session_id: SessionId, err: AppError) {
+        self.awaiting_warmup.remove(&session_id);
+        self.held.remove_session(&session_id);
+        self.in_flight.remove(&session_id);
+        let Some(pending) = self.pending.remove(&session_id) else {
+            return;
+        };
+        tracing::warn!(session_id = %session_id, code = ?err.code, "a stopped recording could not be decoded");
+        crate::session::delivery_record::persist_capture_failure(
+            &self.ctx.db,
+            &session_id,
+            &pending.latency,
+            err.code,
+            err.message.clone(),
+            pending.started_at,
+        );
+        self.ctx.live_text().publish_discarded(&session_id);
+        let _ = self.ctx.session.try_send(SessionEvent::DeliveryFailed(err));
     }
 
     /// Queues a finished recording for its turn to be pasted.
     async fn finish(&mut self, pending: PendingDelivery) {
-        // Anything still decoding for it now arrives to nothing and is dropped.
+        // Anything still decoding for it now arrives to nothing and is dropped;
+        // anything still held would decode into nothing, so it goes now.
         self.in_flight.remove(&pending.session_id);
+        self.held.remove_session(&pending.session_id);
+        self.awaiting_warmup.remove(&pending.session_id);
         if self.deliveries.send(FinishedRecording { pending }).await.is_err() {
             tracing::error!("the delivery worker is gone; a transcript was lost");
         }
@@ -801,7 +1039,12 @@ impl SessionActor {
         if self.settings.audio_feedback {
             use crate::adapters::macos::{play_feedback, FeedbackSound};
             match &state {
-                SessionState::Recording { elapsed_ms: 0 } => play_feedback(FeedbackSound::Start),
+                // On the EDGE into capture, not on `elapsed_ms: 0`: EngineReady
+                // can re-emit Recording before the first tick, and a second
+                // start chime would be a sound with no gesture behind it.
+                SessionState::Recording { .. } if !was_capturing => {
+                    play_feedback(FeedbackSound::Start)
+                }
                 /*
                  * SOURCE OF TRUTH KEYWORDS: stop_chime_at_the_stop
                  * A failure has its own sound and must never also get the stop
@@ -858,6 +1101,10 @@ impl SessionActor {
     }
 
     async fn on_tick(&mut self) {
+        // A backlog drains as decodes return; the tick covers a queue that
+        // filled with another recording's work and freed no slot of ours.
+        self.release_held();
+
         if !self.machine.state().is_capturing() {
             return;
         }
@@ -917,6 +1164,7 @@ impl SessionActor {
         TranscribeRequest {
             language,
             prompt: self.prompt(),
+            output: self.settings.output,
         }
     }
 

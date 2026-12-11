@@ -1,8 +1,10 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: Pill, PillBody, SessionState, sessionStateChanged,
- *   VisibleState, StateTone, pill-width, pill-width-failed, window-is-the-pill
+ *   VisibleState, StateTone, pill-width, pill-width-failed, window-is-the-pill,
+ *   pillWordsChanged, LiveWords, pill-width-words, warming, warming-up
  * WHAT:  The overlay. Renders the current SessionState and nothing else — dot,
- *        waveform or countdown ring, the elapsed timer, or a failure sentence.
+ *        waveform or countdown ring, the elapsed timer, or a failure sentence —
+ *        plus, while recording, the live words Rust chose for this appearance.
  * WHY:   THE WINDOW IS THE PILL. The NSPanel is sized to the pill's tokens and
  *        its vibrancy carries --radius-pill, so every pixel of the window is
  *        painted glass in the pill's shape and there is no slack to hide a
@@ -30,6 +32,11 @@
  *        It holds no domain state: get_session_state is called ONCE for first
  *        paint and every frame after that comes from session-state-changed, so
  *        there is no second copy of the truth and nothing to poll (CLAUDE.md §7).
+ *        The live words are the same: pill_words.rs decides which words belong
+ *        to THIS pill (not the previous recording's overlapping tail, not with
+ *        `pill.show_live_words` off, cleared the moment a cancel lands) and
+ *        widens the window to --pill-width-words in the same decision, so the
+ *        view just draws pill-words-changed and never re-derives the rule.
  * WHERE: Mounted by src/entries/pill.tsx into the NSPanel window. Sizes come
  *        from tokens.css, which src-tauri/src/tray.rs reads and asserts against
  *        its own constants. Draws with the global Waveform and CountdownRing.
@@ -41,12 +48,14 @@ import { isTransientFailure } from "@/lib/errors";
 import { useTauriEvent } from "@/lib/use-event";
 import { unwrapCommand } from "@/lib/ipc";
 import { formatClock } from "@/lib/format";
-import { readDurationMs } from "@/lib/motion";
+import { readDurationMs, readNumberToken } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import {
   CountdownLine,
   GlassPanel,
+  isWarming,
   LiveWaveform,
+  LiveWords,
   StateDot,
   toneForState,
   type StateTone,
@@ -76,6 +85,7 @@ type VisibleState = Exclude<SessionState, { kind: "IDLE" }>;
  */
 const TONE_TINT: Readonly<Record<StateTone, string>> = {
   ink: "bg-transparent",
+  warming: "bg-transparent",
   danger: "bg-danger-soft",
 };
 
@@ -88,6 +98,8 @@ export function Pill() {
   /** Whether a session is actually running, which is a different question. */
   const [live, setLive] = useState(false);
   const [refilling, setRefilling] = useState(false);
+  /** This appearance's live words, exactly as Rust last decided them. */
+  const [words, setWords] = useState<string | null>(null);
   const previousKind = useRef<VisibleState["kind"] | null>(null);
 
   // First paint only. Every subsequent state arrives on the event.
@@ -104,6 +116,8 @@ export function Pill() {
     setLive(state.kind !== "IDLE");
     if (state.kind !== "IDLE") setShown(state);
   });
+
+  useTauriEvent(events.pillWordsChanged, (payload) => setWords(payload.words));
 
   // A second Escape: hold the ring on screen while it springs back to full,
   // or the gesture that saved the recording has no feedback at all.
@@ -141,7 +155,7 @@ export function Pill() {
       />
       <StateDot tone={toneFor(shown)} pulsing={shown.kind === "RECORDING"} />
 
-      <PillBody state={shown} showLine={showLine} refilling={refilling} />
+      <PillBody state={shown} showLine={showLine} refilling={refilling} words={words} />
 
       {failed ? null : (
         <span className="w-[var(--pill-timer-width)] shrink-0 text-right text-label tabular-nums text-text-secondary">
@@ -171,10 +185,12 @@ function PillBody({
   state,
   showLine,
   refilling,
+  words,
 }: {
   state: VisibleState;
   showLine: boolean;
   refilling: boolean;
+  words: string | null;
 }) {
   if (showLine) {
     // No label beside it. The operator asked for a line that fills down to
@@ -194,8 +210,24 @@ function PillBody({
 
   switch (state.kind) {
     case "ARMING":
-    case "RECORDING":
-      return <LiveWaveform className="min-w-0 flex-1 justify-center text-text-primary" />;
+    case "RECORDING": {
+      // No words yet: the pill exactly as it always was. With words, a short
+      // waveform keeps the "listening" signal and the words take the room.
+      // Warming (engine still loading, audio kept) is the same shape, quieter:
+      // the waveform still moves, because it IS listening — docs/04 §7.
+      const ink = isWarming(state) ? "text-text-secondary" : "text-text-primary";
+      return words ? (
+        <>
+          <LiveWaveform bars={readNumberToken("--pill-words-waveform-bars")} className={cn("shrink-0", ink)} />
+          <LiveWords text={words} className="flex-1 text-label text-text-primary" />
+        </>
+      ) : (
+        <>
+          <LiveWaveform className={cn("min-w-0 flex-1 justify-center", ink)} />
+          {isWarming(state) ? <span className="sr-only">Warming up. Keep talking; your words are kept.</span> : null}
+        </>
+      );
+    }
     case "CANCEL_PENDING":
       // Unreachable while showLine covers it; kept so the switch is total.
       return <span className="flex-1" />;

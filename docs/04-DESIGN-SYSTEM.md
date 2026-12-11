@@ -44,6 +44,7 @@ Defined as CSS custom properties on `:root`, redefined under `@media (prefers-co
 --surface-elevated:   rgba(255, 254, 252, 0.72);
 --surface-sunken:     rgba(40, 34, 28, 0.04);     /* hover */
 --surface-sunken-strong: rgba(40, 34, 28, 0.07); /* press, and a selected nav item */
+--surface-scrim:      rgba(40, 34, 28, 0.18);     /* behind a sheet (What's new) */
 --border-hairline:    rgba(40, 34, 28, 0.09);
 --border-highlight:   rgba(255, 255, 255, 0.70);   /* top inner edge */
 --text-primary:       rgba(28, 24, 20, 0.90);
@@ -90,6 +91,7 @@ chart. A primary action that needs more weight than a secondary one gets it from
 --surface-elevated:   rgba(52, 48, 44, 0.72);
 --surface-sunken:     rgba(252, 250, 247, 0.04);     /* hover */
 --surface-sunken-strong: rgba(252, 250, 247, 0.08); /* press, and a selected nav item */
+--surface-scrim:      rgba(0, 0, 0, 0.36);         /* behind a sheet (What's new) */
 --border-hairline:    rgba(252, 250, 247, 0.10);
 --border-highlight:   rgba(252, 250, 247, 0.13);
 --text-primary:       rgba(252, 250, 247, 0.92);
@@ -240,7 +242,8 @@ Framer needs numbers, and a component may not carry one. Every spring in the tab
        state    waveform            elapsed
 ```
 
-- **Size:** 176×36pt for every live state — arming, recording and cancel-armed alike. **Nothing resizes during a dictation.** The operator asked for the pill to be smaller and more minimal, and the height is where that reads: 44→36 is the change you feel. The contents were retuned to match — 20 waveform bars rather than 24, a 16pt bar height, 12pt padding and an 8pt gap — so the pill got smaller without anything inside it getting cramped.
+- **Size:** 176×36pt for every live state — arming, recording and cancel-armed alike. **Nothing resizes during a dictation, with one exception:** live words (below). The operator asked for the pill to be smaller and more minimal, and the height is where that reads: 44→36 is the change you feel. The contents were retuned to match — 20 waveform bars rather than 24, a 16pt bar height, 12pt padding and an 8pt gap — so the pill got smaller without anything inside it getting cramped.
+- **Live words** (`pill.show_live_words`, on by default): once this appearance's first words are decoded, the window widens **once** to `--pill-width-words` (320pt, clamped to the display minus the Dock gap on each side) and holds that width until the pill leaves. The waveform shrinks to `--pill-words-waveform-bars` (8) and the words take the rest: one line, the newest words visible, the oldest dissolving off the **start** edge over `--pill-words-fade` (`words-fade-start`, a mask, so it is left for English and right for Arabic, decided by `dir="auto"`). Rust decides which words belong to this pill (`src-tauri/src/pill_words.rs`): never the previous recording's overlapping tail, never with the setting off, cleared the instant a cancel lands. Before the first words, the pill is exactly the compact pill. No text is measured; there is no round trip.
 - **The window is the pill.** The NSPanel is sized to `--pill-width`/`--pill-height` exactly and its vibrancy carries `--radius-pill`, so every pixel of the window is painted glass in the pill's shape. Two consequences bind everything else here: the pill fills the window and **never animates its own size or transform** (object motion — arriving, resizing, leaving — belongs to the window, in Rust; only motion *inside* the pill belongs to CSS), and the pill has **no CSS drop shadow**, because a shadow has nowhere to fall and is clipped by the window bounds. Its shadow is the native window shadow. `src-tauri/src/tray.rs` `include_str!`s `tokens.css` and parses these values at startup, so the window has no second copy of them to disagree with. **Change a token and the window follows — there is no Rust number to edit and no test to re-green.** Delete a token the pill needs and it is a build-time panic naming it.
 - **Position:** bottom-center, 96pt above the bottom edge of the screen containing the cursor. Multi-monitor: follow the active screen. Position is decided **once per appearance** — and that is enforced by an `is_visible()` gate in `set_pill_visible`, not by intent. State is emitted several times a second, so positioning unconditionally makes the pill chase the pointer between displays mid-sentence. A comment describing that intent is not a mechanism; the gate is.
 - **State dot:** 8pt, ink (`--danger` only on a real failure), with a 2s breathing pulse (opacity 0.6→1) while recording. Boxed to one line-height so it sits on the *first line* of a two-line failure and dead-centre in every single-line state.
@@ -255,6 +258,7 @@ Framer needs numbers, and a component may not carry one. Every spring in the tab
   `level = clamp((rms / ceiling) ^ gamma)`. The ceiling sits just above normal speech so the loud end has somewhere to go before it pins; the gamma is there because loudness is perceived logarithmically, and a linear map spends most of the bar's height on a range no one ever speaks in. Together they put 0.05 at roughly a third height and 0.3 near full — a visible, moving waveform across the range a person actually talks at.
 - **Timer:** `M:SS`, tabular numerals, `--text-secondary`, in a **reserved 34pt box** rather than a measured one. A minute rolling over must not steal width from the waveform mid-recording.
 - **Arming** draws *exactly* what recording draws — resting waveform, unpulsed dot, `0:00`. It is normally under 100ms, and a distinct label for a tenth of a second is not information, it is a flicker: the pill would appear, flash a word, and reshape before the eye resolved any of it. The pill arrives already in its working shape and comes alive as sound reaches it. A genuine stall surfaces as Failed.
+- **Warming** (`Recording { warming: true }` — pressed in the seconds after launch, while the engine is still loading): the recording layout, quieter. The waveform still moves, in `--text-secondary`, because the microphone IS live and every word is being kept; the dot breathes in `--text-tertiary`. It is "keep talking", never "try again": the held audio is transcribed the moment the engine is ready and pasted as usual. No extra label on screen (it would not fit the 176pt pill and would flicker away within seconds); VoiceOver hears "Warming up". An engine that has actually FAILED is not warming — that press shows Failed with the engine's own reason.
 - **Cancel armed:** the waveform is replaced by a **countdown line** in the same slot — full width, `--countdown-line-height` (3pt), starting full and draining to zero. Not a ring: the operator asked for a line, and the ring it replaces was genuinely broken, not merely ugly. **There is no label beside it.** A countdown the user armed himself with a keypress does not need a caption telling him he armed it, and dropping it is what lets the line occupy the whole middle slot so the swap reads as the waveform changing mode rather than a new widget appearing next to one. A second Escape refills the line with a spring and returns the waveform.
 - **The line is driven by `remaining_ms`, never by a local timer, and the animation is created ONCE.** The ring failed because its effect depended on `durationMs` — which *was* `remaining_ms`, a value Rust re-emits several times a second — so every tick cancelled the running animation and restarted a fresh full-to-empty drain. It never progressed and it flickered: two clocks disagreeing. Later ticks may only SEEK the running animation, and only when they disagree with it by more than 120ms, so ordinary tick jitter costs nothing and a real correction still lands. **Never read the countdown's duration as a constant** — it is configurable, and a skip-countdown setting exists.
 - **Failed:** 360×56pt, same `--radius-pill`. The pill turns `--danger` (the soft variant — at full strength over vibrancy this is a red box, and the pill is an indicator, not an alert) and shows the reason **on up to two lines, never truncated**. Failure is a sentence, not a status: the corpus it must seat runs to 100 characters (*"Murmur heard nothing at all. Check that the right input device is selected and that it is not muted."*). Measured at `--text-label`, every message in that corpus wraps to at most two lines at 340pt; 360pt is that threshold plus room for the copy to grow a few words without a redesign. Height is two line-boxes plus 12pt above and below — at 16pt it reads as a dialog rather than as the pill grown, which is visible the moment the two are put side by side. Content is **centred, not top-aligned**, or a one-line message floats at the top of the box. **The whole point of this state is that he finds out why nothing arrived, and a truncated sentence is a failure that failed twice.** The size is fixed rather than fitted to the line count, because only the webview can measure text and only Rust can size the window — a fitted height would need a round trip and would show a frame at the wrong size.
@@ -277,8 +281,9 @@ Framer needs numbers, and a component may not carry one. Every spring in the tab
 ```
 
 - **The window is the bubble**, exactly as the window is the pill: the panel is `--bubble-size` square and its vibrancy carries `--radius-bubble` (half the size), so the glass is a circle and there is no CSS shadow. Its shadow is the native window shadow.
-- **Idle:** the Murmur mark, `--text-secondary`. **Arming / recording:** the waveform, driven by audio level, with the state dot's tone. **Transcribing / failed:** the state dot alone, pulsing or `--danger-soft`.
-- **Gestures:** single click starts or stops dictation (the hotkey's path); double-click opens the chat window; dragging moves it and the position is remembered; right-click opens a native menu (Hide bubble, Open Settings). A drag starts only after the pointer moves `--bubble-drag-threshold` (4pt), so a click is never mistaken for one.
+- **Idle:** the Murmur mark, `--text-secondary`. **Arming / recording:** the waveform, driven by audio level, with the state dot's tone. **Warming:** the same waveform in `--text-secondary`. **Transcribing / failed:** the state dot alone, pulsing or `--danger-soft`.
+- **Gestures:** single click starts or stops dictation (the hotkey's path); double-click opens the chat window; resting the pointer on it (~350 ms) opens the chat too, and leaving both for ~600 ms closes a chat opened that way unless it is pinned (`chat.open_on_hover`, on by default); dragging moves it and the position is remembered; right-click opens a native menu (Hide bubble, Open Settings). A drag starts only after the pointer moves `--bubble-drag-threshold` (4pt), so a click is never mistaken for one.
+- **The chat is attached to it:** the chat window opens `--bubble-chat-gap` (8pt) from the bubble, above it with right edges aligned, flipping below / to the right where the work area has no room, and moves with the bubble while it is dragged. The chat has no position of its own. Its header carries a pin (Lucide `Pin` / `PinOff`) that keeps a hover-opened chat open.
 - It never takes focus: it is a non-activating panel, so clicking it leaves the app being dictated into frontmost.
 
 ## 8. Dashboard layout
@@ -474,6 +479,16 @@ A uniform row height is a constraint, not a limitation: it is what lets a list o
 ```
 
 The thread is the variable-height list the row note above asks a reason for: a bubble is as tall as what was said, so the thread is a plain scroller rather than `DataList`. It is short by construction — one conversation per dictation — so there is nothing to virtualise. It follows new words down only while the reader is already at the bottom; scrolling up to reread stops the follow, and returning to the bottom resumes it. A live bubble is `--surface-sunken` with a breathing dot (the pill's own `animate-breathe`), a final one is `--surface-sunken-strong` and selectable, a cancelled one is a quiet caption with no words — Escape means gone.
+
+### Sheet
+
+```
+--sheet-max-width:   440px        /* What's new after an update */
+--sheet-max-height:  80%          /* of the window; the body scrolls inside */
+--surface-scrim:     see §2       /* the dimmed window behind it */
+```
+
+A sheet is a centred `glass-elevated` panel over a `--surface-scrim` backdrop, entering on the `panel` spring. It is for one-time, read-and-dismiss content only — What's new after an update — never for a decision mid-dictation. Escape, the backdrop and the primary button all close it.
 
 ### Charts
 

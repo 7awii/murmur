@@ -54,6 +54,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::conversations::list_conversations,
             commands::conversations::get_conversation,
             commands::conversations::list_conversation_page,
+            commands::conversations::correct_message,
+            // Review before paste, and any explicit Insert
+            commands::review::insert_text,
+            commands::review::discard_pending,
             commands::files::save_text_file,
             // Settings and the registry mirror
             commands::settings::get_settings,
@@ -72,6 +76,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::dictionary::delete_dictionary_entry,
             // Engine capabilities and the language picker
             commands::engine::get_engine_capabilities,
+            commands::engine::get_engine_state,
             commands::engine::list_languages,
             commands::engine::copy_text,
             // Models
@@ -88,22 +93,36 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::overlays::bubble_click,
             commands::overlays::hide_bubble,
             commands::overlays::close_chat,
+            commands::overlays::set_chat_text_input,
             commands::overlays::open_settings,
+            commands::chat_hover::get_chat_hover,
+            commands::chat_hover::set_chat_pinned,
+            commands::chat_hover::set_chat_hold,
             // Updates
             commands::updates::get_app_version,
             commands::updates::check_for_update,
             commands::updates::install_update,
+            // What's new
+            commands::changelog::get_changelog,
+            commands::changelog::get_whats_new,
+            commands::changelog::mark_whats_new_seen,
+            commands::help::get_help_center,
+            commands::help::search_help,
+            commands::help::open_help,
         ])
         .events(collect_events![
             events::SessionStateChanged,
             events::TranscriptDelivered,
             events::TranscriptUpdated,
+            events::PillWordsChanged,
+            events::ChatHoverChanged,
             events::ConversationUpdated,
             events::MessageUpserted,
             events::PermissionsChanged,
             events::AudioLevelChanged,
             events::ModelDownloadProgress,
             events::ModelStateChanged,
+            events::EngineStateChanged,
             events::OnboardingProgress,
             events::SettingsChanged,
             events::UpdateAvailable,

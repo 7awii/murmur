@@ -76,7 +76,7 @@ audio_ctx ≈ clamp(ceil(duration_seconds / 30 * 1500) + 128, 256, 1500)
 
 | Parameter | Value | Why |
 |---|---|---|
-| `translate` | **`false`** | Defaults can bite here. If true, every language is translated to English — which silently destroys the entire multilingual requirement. |
+| `translate` | **`false`** unless `transcription.output` = Translate to English | Defaults can bite here. If true, every language is translated to English — which silently destroys the entire multilingual requirement. So it is never hard-coded on: `params.rs` sets it from the user's output choice (ticket #28), default Original language. |
 | `language` | pinned code, or `auto` | Auto-detect runs on the first window and costs a beat. Pinning is faster and more accurate. |
 | `no_context` | **`true`** | Between chunks. Carrying decoder context across chunk boundaries causes repetition loops and hallucination drift. This is the #1 cause of "it repeated the same sentence 40 times". |
 | `temperature` | `0.0` | Deterministic. |
@@ -330,10 +330,11 @@ Measured realtime factor: **34.8×**. Both numbers assume the language is pinned
 
 **Therefore: detect once on the first interior chunk, then pin for the rest of the session, including the tail.** `TranscriptSegment.language` already carries the detected code, so this costs nothing but the sequencing. Auto-detect stays available; it just stops being paid for on the critical path.
 
-**2c. The same stale context also made detection WRONG, and "detect once" locked the error in (ticket #25).** On an Intel Mac every decode shrinks `audio_ctx` to its own chunk, so a recording's first detection scored its audio through a context sized for some earlier, unrelated fragment. A bilingual user (My languages = English + Arabic) speaking accented English was locked to `ar` — and whisper's language token is also the *output* language, so with `translate` off (it is off everywhere: `params.rs`) English speech forced to `ar` comes back as an Arabic rendering of what was said, ending with the subtitle sign-off "وشكرا لكم على المشاهدة". Three such recordings are in the reporter's history on 2026-12-08. Now:
+**2c. The same stale context also made detection WRONG, and "detect once" locked the error in (ticket #25).** On an Intel Mac every decode shrinks `audio_ctx` to its own chunk, so a recording's first detection scored its audio through a context sized for some earlier, unrelated fragment. A bilingual user (My languages = English + Arabic) speaking accented English was locked to `ar` — and whisper's language token is also the *output* language, so with `translate` off (it is off unless the user chose Translate to English: `params.rs`) English speech forced to `ar` comes back as an Arabic rendering of what was said, ending with the subtitle sign-off "وشكرا لكم على المشاهدة". Three such recordings are in the reporter's history on 2026-12-08. Now:
 - Detection runs in `adapters/whisper/detection.rs`, never inside `full()`. A 100 ms `full()` call sets the context (whisper.cpp exits its main loop before encoding) and computes the mel, then `lang_detect` scores the chunk through the same context its own decode will use. Verified on Medium: identical scores whatever decode ran before.
 - `language.rs::judge_among` decides as well as choosing. A language must hold ≥ 80 % of the candidates' probability to *settle*. A close call (within 0.2) goes to the user's most-used language: `my_languages` is ranked by delivered-session history. Neither of those locks the recording.
 - Only the ASR worker locks, and only on a settled verdict, over ≥ 3 s of VAD-measured speech, from a decode none of whose segments the hallucination guard rejected. The actor pins from `DecodeResult::language_lock`.
+- Translate to English (ticket #28) changes none of this. Detection, the worker lock and the stored session language all name the SOURCE language — whisper's translate task needs the source token to decode, and pinning `en` would tell whisper the wrong source language. Only the TEXT is English, so `TranscriptOutput::text_language` hands `en` to the hallucination blocklist (`engine.rs`) and the enhancer rules (`live_transcript.rs::enhance_context`).
 
 **5. Core ML — ANSWERED: it is a net LOSS for this model. Keep it off.**
 

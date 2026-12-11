@@ -1,7 +1,8 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: SessionMachine, SessionEvent, Transition, Effect,
  *   TransitionError, handle, current_state, cancel_countdown_ms, CancelPending,
- *   CancelArmed, CancelAborted, CancelExpired, DestroySession
+ *   CancelArmed, CancelAborted, CancelExpired, DestroySession, EngineReady,
+ *   EngineFailed, ReleaseHeldAudio, DropHeldAudio, warming
  * WHAT:  The finite state machine governing one recording session. Pure: it
  *        takes an event, returns the new state plus a list of effects, and
  *        performs none of them.
@@ -25,7 +26,7 @@
  */
 
 use crate::error::{AppError, ErrorCode};
-use crate::types::{SessionId, SessionState};
+use crate::types::{EngineState, SessionId, SessionState};
 
 /**
  * SOURCE OF TRUTH KEYWORDS: SessionEvent
@@ -66,10 +67,26 @@ pub enum SessionEvent {
      * safely touch the pending map.
      */
     DeliveryTimedOut(SessionId),
+    /**
+     * SOURCE OF TRUTH KEYWORDS: WarmupTimedOut, warm_up_wait
+     * A recording stopped while the engine was still loading, and the engine
+     * did not become ready within its finalize deadline. Actor-only, exactly
+     * like DeliveryTimedOut: the FSM has long since moved on.
+     */
+    WarmupTimedOut(SessionId),
     /// The device disappeared. Whatever was captured is still worth delivering.
     DeviceLost(AppError),
     /// Return to Idle from a terminal state, after the pill has dismissed.
     Reset,
+    /**
+     * SOURCE OF TRUTH KEYWORDS: EngineReady, EngineFailed, engine_facts
+     * The engine finished loading, or could not. Facts about the world rather
+     * than user actions, so they are legal in EVERY state: refusing one would
+     * leave the machine believing the engine is in a state it has left.
+     * Announced by session/engine_state.rs.
+     */
+    EngineReady,
+    EngineFailed(AppError),
 }
 
 /**
@@ -111,6 +128,15 @@ pub enum Effect {
     PersistOutcome { session_id: SessionId },
     /// Push the new state to the pill.
     EmitState,
+    /**
+     * SOURCE OF TRUTH KEYWORDS: ReleaseHeldAudio, DropHeldAudio, held_audio
+     * The engine is ready: feed every chunk held during warm-up to the ASR
+     * worker, oldest first. Or it failed: those chunks will never decode, so
+     * drop them and fail the recordings that were waiting on them. See
+     * session/warmup.rs.
+     */
+    ReleaseHeldAudio,
+    DropHeldAudio,
 }
 
 /**
@@ -179,6 +205,15 @@ pub struct SessionMachine {
      *        sentence.
      */
     discard_on_escape: bool,
+    /**
+     * SOURCE OF TRUTH KEYWORDS: machine_engine_state, warming
+     * WHAT:  The engine state as last reported by EngineReady / EngineFailed.
+     * WHY:   Held here so `warming` on Recording is decided by the machine,
+     *        like every other part of the state, rather than patched in by the
+     *        actor. Loading until told otherwise — an early press records and
+     *        waits instead of failing.
+     */
+    engine: EngineState,
 }
 
 impl SessionMachine {
@@ -188,7 +223,23 @@ impl SessionMachine {
             session_id: None,
             cancel_countdown_ms,
             discard_on_escape: false,
+            engine: EngineState::Loading,
         }
+    }
+
+    /// The engine state the machine is acting on.
+    pub fn engine(&self) -> &EngineState {
+        &self.engine
+    }
+
+    /// Seeds the engine state at construction, before any event has arrived.
+    /// After that, only EngineReady / EngineFailed change it.
+    pub fn set_engine_state(&mut self, engine: EngineState) {
+        self.engine = engine;
+    }
+
+    fn warming(&self) -> bool {
+        !self.engine.is_ready()
     }
 
     pub fn state(&self) -> &SessionState {
@@ -222,6 +273,19 @@ impl SessionMachine {
 
         let (to, effects) = match (&self.state, &event) {
             // ── Starting ─────────────────────────────────────────────────
+            /*
+             * SOURCE OF TRUTH KEYWORDS: engine_failed_press
+             * An engine that has FAILED is not coming, so holding audio for it
+             * would only lose the words later and more quietly. Refused up
+             * front with the engine's own reason — and before any row exists,
+             * because no recording happened.
+             */
+            (SessionState::Idle, SessionEvent::StartRequested)
+                if matches!(self.engine, EngineState::Failed { .. }) =>
+            {
+                let (code, message) = self.engine_failure();
+                (SessionState::Failed { code, message }, vec![Effect::EmitState])
+            }
             (SessionState::Idle, SessionEvent::StartRequested) => {
                 let session_id = SessionId::new();
                 self.session_id = Some(session_id.clone());
@@ -236,8 +300,20 @@ impl SessionMachine {
                     ],
                 )
             }
+            // The engine failed while the device was opening.
+            (SessionState::Arming, SessionEvent::ArmingComplete)
+                if matches!(self.engine, EngineState::Failed { .. }) =>
+            {
+                let (code, message) = self.engine_failure();
+                let mut effects = vec![Effect::StopCapture];
+                effects.extend(self.terminal_effects());
+                (SessionState::Failed { code, message }, effects)
+            }
             (SessionState::Arming, SessionEvent::ArmingComplete) => (
-                SessionState::Recording { elapsed_ms: 0 },
+                SessionState::Recording {
+                    elapsed_ms: 0,
+                    warming: self.warming(),
+                },
                 vec![Effect::EmitState],
             ),
             (SessionState::Arming, SessionEvent::ArmingFailed(err)) => (
@@ -252,6 +328,7 @@ impl SessionMachine {
             (SessionState::Recording { .. }, SessionEvent::Tick { elapsed_ms, .. }) => (
                 SessionState::Recording {
                     elapsed_ms: *elapsed_ms,
+                    warming: self.warming(),
                 },
                 vec![Effect::EmitState],
             ),
@@ -301,7 +378,7 @@ impl SessionMachine {
                     ],
                 )
             }
-            (SessionState::Recording { elapsed_ms }, SessionEvent::CancelArmed) => (
+            (SessionState::Recording { elapsed_ms, .. }, SessionEvent::CancelArmed) => (
                 SessionState::CancelPending {
                     elapsed_ms: *elapsed_ms,
                     remaining_ms: self.cancel_countdown_ms,
@@ -359,6 +436,7 @@ impl SessionMachine {
             (SessionState::CancelPending { elapsed_ms, .. }, SessionEvent::CancelAborted) => (
                 SessionState::Recording {
                     elapsed_ms: *elapsed_ms,
+                    warming: self.warming(),
                 },
                 vec![Effect::AbortCountdown, Effect::EmitState],
             ),
@@ -442,6 +520,58 @@ impl SessionMachine {
                 (SessionState::Idle, vec![])
             }
 
+            // ── The engine ───────────────────────────────────────────────
+            /*
+             * SOURCE OF TRUTH KEYWORDS: engine_ready_mid_recording
+             * Ready: whatever was held is released in order, whatever the
+             * state — a recording stopped during warm-up is waiting on it just
+             * as much as the live one. Only Recording shows anything, because
+             * only Recording carries `warming`.
+             */
+            (state, SessionEvent::EngineReady) => {
+                self.engine = EngineState::Ready;
+                match state {
+                    SessionState::Recording { elapsed_ms, .. } => (
+                        SessionState::Recording {
+                            elapsed_ms: *elapsed_ms,
+                            warming: false,
+                        },
+                        vec![Effect::ReleaseHeldAudio, Effect::EmitState],
+                    ),
+                    other => (other.clone(), vec![Effect::ReleaseHeldAudio]),
+                }
+            }
+            /*
+             * SOURCE OF TRUTH KEYWORDS: engine_failed_mid_recording
+             * Failed while capturing: this recording can never be decoded, so
+             * it ends now with the engine's reason and a failed row — a REAL
+             * failure, unlike an early press, which no longer writes one.
+             */
+            (state, SessionEvent::EngineFailed(err)) => {
+                self.engine = EngineState::failed(err);
+                let failed = SessionState::Failed {
+                    code: err.code,
+                    message: err.message.clone(),
+                };
+                match state {
+                    SessionState::Recording { .. } => {
+                        let mut effects = vec![Effect::StopCapture, Effect::DropHeldAudio];
+                        effects.extend(self.terminal_effects());
+                        (failed, effects)
+                    }
+                    SessionState::CancelPending { .. } => {
+                        let mut effects = vec![
+                            Effect::AbortCountdown,
+                            Effect::StopCapture,
+                            Effect::DropHeldAudio,
+                        ];
+                        effects.extend(self.terminal_effects());
+                        (failed, effects)
+                    }
+                    other => (other.clone(), vec![Effect::DropHeldAudio]),
+                }
+            }
+
             // ── Everything else is a disagreement, not a no-op ────────────
             (state, event) => {
                 return Err(TransitionError {
@@ -476,6 +606,17 @@ impl SessionMachine {
         }
     }
 
+    /// The failed engine's reason, as the pill should show it.
+    fn engine_failure(&self) -> (ErrorCode, String) {
+        match &self.engine {
+            EngineState::Failed { code, message } => (*code, message.clone()),
+            _ => (
+                ErrorCode::EngineNotReady,
+                "The transcription model is not available.".to_string(),
+            ),
+        }
+    }
+
     /// Cancellation consumes the id — nothing may refer to the row afterwards.
     fn take_session_id(&mut self) -> SessionId {
         self.session_id.take().unwrap_or_default()
@@ -499,6 +640,7 @@ fn event_name(event: &SessionEvent) -> &'static str {
         SessionEvent::ArmingFailed(_) => "ArmingFailed",
         SessionEvent::DeliveryFailed(_) => "DeliveryFailed",
         SessionEvent::DeliveryTimedOut(_) => "DeliveryTimedOut",
+        SessionEvent::WarmupTimedOut(_) => "WarmupTimedOut",
         SessionEvent::StopRequested => "StopRequested",
         SessionEvent::CancelArmed => "CancelArmed",
         SessionEvent::CancelAborted => "CancelAborted",
@@ -506,6 +648,8 @@ fn event_name(event: &SessionEvent) -> &'static str {
         SessionEvent::Tick { .. } => "Tick",
         SessionEvent::DeviceLost(_) => "DeviceLost",
         SessionEvent::Reset => "Reset",
+        SessionEvent::EngineReady => "EngineReady",
+        SessionEvent::EngineFailed(_) => "EngineFailed",
     }
 }
 
@@ -654,7 +798,7 @@ mod tests {
 
         match m.state() {
             // Elapsed time is carried through, so nothing was lost or reset.
-            SessionState::Recording { elapsed_ms } => assert_eq!(*elapsed_ms, 4200),
+            SessionState::Recording { elapsed_ms, .. } => assert_eq!(*elapsed_ms, 4200),
             other => panic!("expected Recording, got {other:?}"),
         }
     }

@@ -36,6 +36,9 @@ export function toAppError(cause: unknown): AppError {
     message: "Murmur could not reach its background service.",
     recoverable: true,
     action: { kind: "RETRY" },
+    // Help articles are chosen by Rust (ErrorCode::help_article); this error
+    // never reached Rust, so it names none rather than copying that map.
+    help_article: null,
     detail: cause instanceof Error ? cause.message : String(cause),
   };
 }

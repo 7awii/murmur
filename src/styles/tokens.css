@@ -26,6 +26,7 @@
   --surface-elevated: rgba(255, 254, 252, 0.72);
   --surface-sunken: rgba(40, 34, 28, 0.04);
   --surface-sunken-strong: rgba(40, 34, 28, 0.07);
+  --surface-scrim: rgba(40, 34, 28, 0.18);
   --surface-opaque: #f7f4f0;
   --surface-opaque-elevated: #fdfbf8;
 
@@ -106,6 +107,10 @@
   /* How far the pointer must move before a press on the bubble is a drag and
    * not a click (docs/04 §7a). */
   --bubble-drag-threshold: 4px;
+  /* The space between the bubble and the chat attached to it (docs/04 §7a).
+   * Read by src-tauri: it places the chat and counts this gap as "over us" so
+   * crossing it never closes a hover-opened chat. */
+  --bubble-chat-gap: 8px;
   /* The WINDOW's corner radius — the whole app as one rounded object. Read by
    * src-tauri so the native vibrancy is cut to the same shape; a CSS-only round
    * here would leave the effect view's square corners poking out past it, which
@@ -229,7 +234,8 @@
    * web layer only has to agree with it about size.
    *
    * ONE WIDTH FOR EVERY LIVE STATE. Arming, recording and cancel-armed are all
-   * --pill-width, so nothing resizes during a dictation. The old grow-to-cancel
+   * --pill-width, so nothing resizes during a dictation — except the single
+   * widening to --pill-width-words when live words arrive (below). The old grow-to-cancel
    * (176 -> 208) was a window resize racing a CSS width morph that was never
    * frame-locked to it, and every frame where the two disagreed showed bare
    * glass beside the pill. 200px is what the documented contents actually
@@ -274,6 +280,17 @@
    * runtime. */
   --pill-width-failed: 360px;
   --pill-height-failed: 56px;
+
+  /* Live words (pill.show_live_words). The pill widens ONCE, when this
+   * appearance's first words arrive, to --pill-width-words, and holds it: the
+   * words box is fixed and dissolves its overflow at the START edge over
+   * --pill-words-fade, so new words never resize the window — only the native
+   * window moves the pill as an object. Read by src-tauri/src/tray.rs and
+   * clamped there to the display. The waveform shrinks to
+   * --pill-words-waveform-bars beside the words so they get the room. */
+  --pill-width-words: 320px;
+  --pill-words-fade: 24px;
+  --pill-words-waveform-bars: 8;
 
   /* The countdown line of docs/04 §7 — the cancel-armed state. Starts full and
    * drains to zero. Height only; its width is whatever the middle slot gives it,
@@ -389,6 +406,10 @@
   --chat-stick-threshold: 24px;
   --chat-composer-height: var(--control-height);
 
+  /* A centred sheet over a window (What's new). docs/04 §11. */
+  --sheet-max-width: 440px;
+  --sheet-max-height: 80%;
+
   /* The mark: the waveform at rest (docs/04 §12). Never ember — a logo that
    * looks live while nothing is happening is the same lie as a dead toggle. */
   --mark-bar-width: 2px;
@@ -420,6 +441,7 @@
     --surface-elevated: rgba(52, 48, 44, 0.72);
     --surface-sunken: rgba(252, 250, 247, 0.04);
     --surface-sunken-strong: rgba(252, 250, 247, 0.08);
+    --surface-scrim: rgba(0, 0, 0, 0.36);
     --surface-opaque: #24211e;
     --surface-opaque-elevated: #34302c;
 

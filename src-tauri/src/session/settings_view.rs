@@ -20,7 +20,7 @@
 use crate::db::Database;
 use crate::registry::{self, keys};
 use crate::services;
-use crate::types::{CaptureMode, LanguageCode, LanguageCount, SettingValue};
+use crate::types::{CaptureMode, LanguageCode, LanguageCount, SettingValue, TranscriptOutput};
 
 /// Guard against a stored value that would make the app unusable.
 const MIN_COUNTDOWN_MS: u64 = 1_000;
@@ -35,6 +35,9 @@ pub struct SessionSettings {
     /// any language. Ordered most-used first: the order is the tie-breaker
     /// for a close detection (see adapters/whisper/language.rs).
     pub my_languages: Vec<LanguageCode>,
+    /// Text in the spoken language, or translated to English. Per-app via a
+    /// profile like any other setting.
+    pub output: TranscriptOutput,
     pub input_device: Option<String>,
     pub capture_mode: CaptureMode,
     pub cancel_countdown_ms: u64,
@@ -42,6 +45,8 @@ pub struct SessionSettings {
     pub discard_on_escape: bool,
     pub finalize_timeout_ms: u64,
     pub auto_paste: bool,
+    /// Hold the dictation as Pending in the chat instead of pasting it.
+    pub review_before_paste: bool,
     pub restore_clipboard: bool,
     /// Milliseconds. Per-app, which is why they live here and travel on the
     /// InjectionRequest rather than being held by the injector.
@@ -137,6 +142,9 @@ impl SessionSettings {
                 .into_iter()
                 .map(LanguageCode)
                 .collect(),
+            output: read_choice(stored, keys::OUTPUT_LANGUAGE)
+                .map(|value| TranscriptOutput::from_setting(&value))
+                .unwrap_or_default(),
             input_device,
             capture_mode,
             cancel_countdown_ms: read_number(stored, keys::CANCEL_COUNTDOWN_MS)
@@ -147,6 +155,7 @@ impl SessionSettings {
             finalize_timeout_ms: read_number(stored, keys::FINALIZE_TIMEOUT_MS).unwrap_or(8_000.0)
                 as u64,
             auto_paste: read_bool(stored, keys::AUTO_PASTE).unwrap_or(true),
+            review_before_paste: read_bool(stored, keys::REVIEW_BEFORE_PASTE).unwrap_or(false),
             restore_clipboard: read_bool(stored, keys::RESTORE_CLIPBOARD).unwrap_or(true),
             paste_delay_ms: read_number(stored, keys::PASTE_DELAY_MS).unwrap_or(40.0).max(0.0)
                 as u64,
@@ -407,5 +416,25 @@ mod tests {
             _ => None,
         };
         assert!(resolved.is_none());
+    }
+
+    /// Original by default; a stored choice — or a profile layered over the
+    /// globals the way `load_for_app` does — switches the session to English.
+    #[test]
+    fn the_output_choice_loads_from_globals_and_app_profiles() {
+        assert_eq!(SessionSettings::from_stored(&empty()).output, TranscriptOutput::Original);
+
+        let english = || SettingValue::Choice(TranscriptOutput::English.setting_value().into());
+        let mut stored = empty();
+        stored.insert(keys::OUTPUT_LANGUAGE.to_string(), english());
+        assert_eq!(SessionSettings::from_stored(&stored).output, TranscriptOutput::English);
+
+        let mut layered = empty();
+        layered.insert(
+            keys::OUTPUT_LANGUAGE.to_string(),
+            SettingValue::Choice(TranscriptOutput::Original.setting_value().into()),
+        );
+        layered.extend([(keys::OUTPUT_LANGUAGE.to_string(), english())]);
+        assert!(SessionSettings::from_stored(&layered).output.translates());
     }
 }

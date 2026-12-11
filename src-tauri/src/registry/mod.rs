@@ -47,6 +47,7 @@ use crate::ports::permissions::OsPermission;
 use crate::types::settings::{ChoiceSource, SettingChoice};
 use crate::types::{
     EngineFeature, HotkeyBinding, KeyModifier, LatencyStage, SettingKind, SettingValue,
+    TranscriptOutput,
 };
 
 /// The table. Everything else in this module is a view onto it.
@@ -164,6 +165,12 @@ fn dynamic_choice(
     }
 }
 
+/// Marks a setting as depending on an engine ability. See SettingDef.
+fn needs_engine(mut def: SettingDef, feature: EngineFeature) -> SettingDef {
+    def.requires_engine.push(feature);
+    def
+}
+
 /// Marks a setting as depending on an OS grant. See SettingDef.
 fn needs_permission(mut def: SettingDef, permission: OsPermission) -> SettingDef {
     def.requires_permission.push(permission);
@@ -226,6 +233,7 @@ fn build_capabilities() -> Vec<Capability> {
     vec![
         Capability {
             key: CapabilityKey::Dictation,
+            help_article: Some(text("dictation")),
             name: text("Dictation"),
             description: text("Press a hotkey, talk, press it again — your words are pasted where you were typing."),
             requires: vec![OsPermission::Microphone],
@@ -325,6 +333,7 @@ fn build_capabilities() -> Vec<Capability> {
         },
         Capability {
             key: CapabilityKey::Models,
+            help_article: Some(text("choosing-a-model")),
             name: text("Transcription"),
             description: text("The speech recognition model and the language it listens for."),
             requires: vec![],
@@ -375,10 +384,40 @@ fn build_capabilities() -> Vec<Capability> {
                     advanced: false,
                     internal: false,
                 },
+                /*
+                 * SOURCE OF TRUTH KEYWORDS: output_language_setting,
+                 *   translate_to_english
+                 * Option values come from TranscriptOutput::setting_value so
+                 * the stored string and its parser cannot drift. Detection
+                 * still names the SOURCE language; only the text is English.
+                 */
+                needs_engine(
+                    choice(
+                        keys::OUTPUT_LANGUAGE,
+                        "Output",
+                        "Keep your words in the language you spoke, or translate whatever you say into English. Needs a model that can translate — Large v3 Turbo cannot.",
+                        SettingSection::Transcription,
+                        &[
+                            (
+                                TranscriptOutput::Original.setting_value(),
+                                "Original language",
+                                "Text in the language you spoke",
+                            ),
+                            (
+                                TranscriptOutput::English.setting_value(),
+                                "Translate to English",
+                                "Any language you speak comes out as English text",
+                            ),
+                        ],
+                        TranscriptOutput::default().setting_value(),
+                    ),
+                    EngineFeature::Translate,
+                ),
             ],
         },
         Capability {
             key: CapabilityKey::Settings,
+            help_article: Some(text("paste-problems")),
             name: text("Output"),
             description: text("What happens to your words once they are transcribed."),
             // Accessibility is NOT required: without it delivery degrades to
@@ -406,6 +445,13 @@ fn build_capabilities() -> Vec<Capability> {
                         true,
                     ),
                     OsPermission::Accessibility,
+                ),
+                toggle(
+                    keys::REVIEW_BEFORE_PASTE,
+                    "Review before pasting",
+                    "Hold each dictation in the chat window and paste it only when you press Insert. Set it per app to review only where it matters.",
+                    SettingSection::Output,
+                    false,
                 ),
                 needs_permission(
                     toggle(
@@ -458,8 +504,8 @@ fn build_capabilities() -> Vec<Capability> {
                 ),
                 toggle(
                     keys::SPOKEN_COMMANDS,
-                    "Spoken formatting",
-                    "Turn “new line”, “new paragraph”, “comma” and “period” into the thing you said.",
+                    "Voice commands",
+                    "Turn “new line”, “comma” and “full stop” (or “سطر جديد”, “فاصلة”, “نقطة”) into the thing you said, and say only “delete that” or “undo” (“امسح ذلك”, “تراجع”) to take back the last paste.",
                     SettingSection::Output,
                     true,
                 ),
@@ -514,6 +560,7 @@ fn build_capabilities() -> Vec<Capability> {
          */
         Capability {
             key: CapabilityKey::Billing,
+            help_article: None,
             name: text("Billing"),
             description: text("What Murmur costs, which is nothing."),
             requires: vec![],
@@ -531,6 +578,7 @@ fn build_capabilities() -> Vec<Capability> {
         },
         Capability {
             key: CapabilityKey::History,
+            help_article: Some(text("chat-window")),
             name: text("History"),
             description: text("Everything you have dictated, searchable, on this machine only."),
             requires: vec![],
@@ -557,6 +605,7 @@ fn build_capabilities() -> Vec<Capability> {
         },
         Capability {
             key: CapabilityKey::Stats,
+            help_article: None,
             name: text("Stats"),
             description: text("How much you have dictated, and how fast Murmur actually is."),
             requires: vec![],
@@ -573,6 +622,7 @@ fn build_capabilities() -> Vec<Capability> {
         },
         Capability {
             key: CapabilityKey::Dictionary,
+            help_article: Some(text("fix-a-word")),
             name: text("Dictionary"),
             description: text("Names and jargon the model keeps getting wrong, and what they should be."),
             requires: vec![],
@@ -586,6 +636,7 @@ fn build_capabilities() -> Vec<Capability> {
         },
         Capability {
             key: CapabilityKey::Onboarding,
+            help_article: Some(text("first-launch")),
             name: text("Setup"),
             description: text("First-run permissions, model download, and a hotkey test."),
             requires: vec![],
@@ -603,6 +654,7 @@ fn build_capabilities() -> Vec<Capability> {
         },
         Capability {
             key: CapabilityKey::Conversations,
+            help_article: Some(text("chat-window")),
             name: text("Conversations"),
             description: text("Each dictation as a thread, live while you speak, on this machine only."),
             requires: vec![],
@@ -620,6 +672,7 @@ fn build_capabilities() -> Vec<Capability> {
          */
         Capability {
             key: CapabilityKey::Overlays,
+            help_article: Some(text("bubble")),
             name: text("Floating windows"),
             description: text("The pill, the bubble and the chat window, above every app."),
             requires: vec![],
@@ -635,12 +688,103 @@ fn build_capabilities() -> Vec<Capability> {
                     SettingSection::General,
                     false,
                 ),
+                toggle(
+                    keys::PILL_SHOW_LIVE_WORDS,
+                    "Live words in the pill",
+                    "While you speak, the pill shows your latest words beside the waveform.",
+                    SettingSection::General,
+                    true,
+                ),
+                toggle(
+                    keys::CHAT_OPEN_ON_HOVER,
+                    "Open the chat on hover",
+                    "Rest the pointer on the bubble to open the chat; move away from both and it closes. Pin it in the chat to keep it open.",
+                    SettingSection::General,
+                    true,
+                ),
                 remembered_position(keys::OVERLAY_BUBBLE_POSITION, "Bubble position"),
-                remembered_position(keys::OVERLAY_CHAT_POSITION, "Chat window position"),
             ],
+        },
+        /*
+         * SOURCE OF TRUTH KEYWORDS: meetings_capability, ScreenRecording
+         * Declared ahead of meeting mode (ticket #34) so the grant it needs is
+         * known to the factory preflight, the permission watcher and
+         * onboarding from the start. Both sides of a call: the microphone (Me)
+         * and system audio through ScreenCaptureKit (Others).
+         */
+        Capability {
+            key: CapabilityKey::Meetings,
+            help_article: None,
+            name: text("Meetings"),
+            description: text("Record both sides of a call — your microphone and what your Mac plays — transcribed on this Mac."),
+            requires: vec![OsPermission::Microphone, OsPermission::ScreenRecording],
+            engine_needs: vec![],
+            nav: None,
+            hotkey: None,
+            metrics: vec![],
+            settings: vec![],
+        },
+        /*
+         * SOURCE OF TRUTH KEYWORDS: changelog_capability, whats_new_nav
+         * What's new: the bundled CHANGELOG.md as a page, and the one-time
+         * sheet after an update. Which version was last seen is app state.
+         */
+        Capability {
+            key: CapabilityKey::Changelog,
+            help_article: None,
+            name: text("What's new"),
+            description: text("What changed in this version of Murmur, and in every version before it."),
+            requires: vec![],
+            engine_needs: vec![],
+            nav: Some(NavDef {
+                label: text("What's new"),
+                route: text("whats-new"),
+                icon: text("Sparkles"),
+                order: 32,
+            }),
+            hotkey: None,
+            metrics: vec![],
+            settings: vec![internal(SettingDef {
+                key: text(keys::LAST_SEEN_VERSION),
+                label: text("Last seen version"),
+                description: text("The version whose What's new has been shown."),
+                section: SettingSection::General,
+                kind: SettingKind::Text {
+                    placeholder: None,
+                    max_len: Some(32),
+                },
+                default: SettingValue::Text(String::new()),
+                requires_engine: vec![],
+                requires_permission: vec![],
+                advanced: false,
+                internal: false,
+            })],
+        },
+        /*
+         * SOURCE OF TRUTH KEYWORDS: help_capability, help_nav
+         * The Help center: the bundled help/ articles as a page with search,
+         * reached from the sidebar, the menu bar and an error's "How to fix".
+         */
+        Capability {
+            key: CapabilityKey::Help,
+            help_article: None,
+            name: text("Help"),
+            description: text("How to use Murmur, and how to fix it when something goes wrong."),
+            requires: vec![],
+            engine_needs: vec![],
+            nav: Some(NavDef {
+                label: text("Help"),
+                route: text("help"),
+                icon: text("LifeBuoy"),
+                order: 34,
+            }),
+            hotkey: None,
+            metrics: vec![],
+            settings: vec![],
         },
         Capability {
             key: CapabilityKey::Updates,
+            help_article: Some(text("accessibility-after-update")),
             name: text("Updates"),
             description: text("Signed updates from GitHub Releases."),
             requires: vec![],
@@ -714,7 +858,8 @@ pub fn snapshot() -> RegistrySnapshot {
 /**
  * SOURCE OF TRUTH KEYWORDS: validate_registry
  * WHAT:  Self-check over the table: unique setting keys, unique capability
- *        keys, and every default matching its declared control kind.
+ *        keys, every default matching its declared control kind, and every
+ *        help_article existing (required for user-facing capabilities).
  * WHY:   These are the mistakes that are invisible at compile time and silent
  *        at runtime — a duplicated key means one setting quietly shadows
  *        another, and a default of the wrong type means a control renders
@@ -729,6 +874,22 @@ pub fn validate_registry() -> Result<(), Vec<String>> {
 
     for capability in CAPABILITIES.iter() {
         *seen_capabilities.entry(capability.key).or_insert(0) += 1;
+
+        // A feature the user configures (a visible setting or a hotkey) must
+        // explain itself; pages that only show things may.
+        let user_facing = capability.hotkey.is_some()
+            || capability.settings.iter().any(|setting| !setting.internal);
+        match capability.help_article.as_deref() {
+            Some(id) if crate::content::help::help_article(id).is_none() => problems.push(format!(
+                "capability `{}` points at help article `{id}`, which is not in help/",
+                capability.key.as_str()
+            )),
+            None if user_facing => problems.push(format!(
+                "capability `{}` has user-facing settings but no help_article",
+                capability.key.as_str()
+            )),
+            _ => {}
+        }
 
         for setting in &capability.settings {
             *seen_settings.entry(setting.key.as_str()).or_insert(0) += 1;
@@ -788,7 +949,7 @@ mod tests {
             vec![
                 keys::ONBOARDING_COMPLETE,
                 keys::OVERLAY_BUBBLE_POSITION,
-                keys::OVERLAY_CHAT_POSITION
+                keys::LAST_SEEN_VERSION,
             ]
         );
     }
@@ -808,7 +969,9 @@ mod tests {
             keys::LANGUAGE,
             keys::MY_LANGUAGES,
             keys::FINALIZE_TIMEOUT_MS,
+            keys::OUTPUT_LANGUAGE,
             keys::AUTO_PASTE,
+            keys::REVIEW_BEFORE_PASTE,
             keys::RESTORE_CLIPBOARD,
             keys::PASTE_DELAY_MS,
             keys::CLIPBOARD_RESTORE_DELAY_MS,
@@ -823,8 +986,10 @@ mod tests {
             keys::CHECK_UPDATES,
             keys::ONBOARDING_COMPLETE,
             keys::OVERLAY_BUBBLE_POSITION,
-            keys::OVERLAY_CHAT_POSITION,
             keys::BUBBLE_ENABLED,
+            keys::PILL_SHOW_LIVE_WORDS,
+            keys::CHAT_OPEN_ON_HOVER,
+            keys::LAST_SEEN_VERSION,
         ] {
             assert!(
                 setting_def(key).is_some(),

@@ -1,5 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: bubble_click, hide_bubble, open_settings, close_chat,
+ *   set_chat_text_input, ChatTextInputInput,
  *   ClickGate, BubbleClickInput, double_click_interval, bubble_gestures
  * WHAT:  The floating bubble's actions: a click starts or stops dictation, a
  *        double-click opens or closes the chat window, and its menu hides the
@@ -19,12 +20,12 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use tauri::{AppHandle, Manager, State};
+use tauri::State;
 
 use crate::error::AppError;
 use crate::ipc::context::AppState;
 use crate::ipc::factory::{execute, CommandSpec, Validate};
-use crate::registry::{self, keys, CapabilityKey};
+use crate::registry::{keys, CapabilityKey};
 use crate::services;
 use crate::telemetry::now_ms;
 use crate::types::{OverlayKey, SettingValue};
@@ -192,40 +193,59 @@ pub async fn close_chat(state: State<'_, AppState>) -> Result<(), AppError> {
     .await
 }
 
+#[derive(Debug, serde::Deserialize, specta::Type)]
+pub struct ChatTextInputInput {
+    /// True while a field in the chat is open for typing.
+    pub active: bool,
+}
+
+impl Validate for ChatTextInputInput {
+    fn validate(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+const CHAT_TEXT_INPUT: CommandSpec =
+    CommandSpec::new("set_chat_text_input", CapabilityKey::Overlays);
+
+/**
+ * WHAT:  The chat's word-correction field opened (active) or closed.
+ * WHY:   The chat panel is never key on its own, so its field would receive no
+ *        keystrokes; it becomes key only while the field is open and hands
+ *        focus back on close — never activating Murmur (overlay/text_input.rs).
+ * WHERE: src/app/chat/_components/WordCorrection.tsx.
+ */
+#[tauri::command]
+#[specta::specta]
+pub async fn set_chat_text_input(
+    state: State<'_, AppState>,
+    input: ChatTextInputInput,
+) -> Result<(), AppError> {
+    execute(&state, CHAT_TEXT_INPUT, input, |ctx, input| async move {
+        crate::overlay::set_overlay_text_input(&ctx.state.app, OverlayKey::Chat, input.active);
+        // An open field also keeps a hover-opened chat from closing on leave.
+        crate::overlay::hover::set_text_input(input.active);
+        Ok(())
+    })
+    .await
+}
+
 const SETTINGS: CommandSpec = CommandSpec::new("open_settings", CapabilityKey::Overlays);
 
 /**
  * WHAT:  "Open Settings" from the bubble's menu: the dashboard, on Settings.
- * WHY:   The route comes from the Settings capability's nav entry in the
- *        registry, and the dashboard routes by its URL hash, which is
- *        addressable from outside the frontend (see use-hash-route.ts).
+ * WHY:   Routing is tray::show_dashboard_at, the one owner of dashboard deep
+ *        links; the route comes from the Settings capability's nav entry.
  */
 #[tauri::command]
 #[specta::specta]
 pub async fn open_settings(state: State<'_, AppState>) -> Result<(), AppError> {
     execute(&state, SETTINGS, (), |ctx, ()| async move {
         let app = ctx.state.app.clone();
-        open_dashboard_settings(&app);
+        crate::tray::show_dashboard_at(&app, CapabilityKey::Settings, None);
         Ok(())
     })
     .await
-}
-
-fn open_dashboard_settings(app: &AppHandle) {
-    crate::tray::show_dashboard(app);
-    let route = registry::capability(CapabilityKey::Settings)
-        .and_then(|capability| capability.nav.as_ref())
-        .map(|nav| nav.route.clone());
-    let (Some(route), Some(window)) = (
-        route,
-        app.get_webview_window(crate::bootstrap::DASHBOARD_WINDOW),
-    ) else {
-        return;
-    };
-    let script = format!("window.location.hash = {:?};", format!("/{route}"));
-    if let Err(err) = window.eval(&script) {
-        tracing::warn!(error = %err, "could not route the dashboard to Settings");
-    }
 }
 
 #[cfg(test)]

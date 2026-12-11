@@ -1,5 +1,6 @@
 /*!
- * SOURCE OF TRUTH KEYWORDS: DictionaryEntry, MatchKind, DictionaryId
+ * SOURCE OF TRUTH KEYWORDS: DictionaryEntry, MatchKind, DictionaryId,
+ *   DictionaryWrite, DictionaryWriteOutcome
  * WHAT:  One custom vocabulary replacement.
  * WHY:   The dictionary is deliberately used twice: its terms are fed to the
  *        engine as a recognition prompt AND applied as a post-hoc replacement.
@@ -45,6 +46,11 @@ impl MatchKind {
         }
     }
 
+    /// Whether two patterns differing only in case are the same entry.
+    pub fn ignores_case(&self) -> bool {
+        matches!(self, MatchKind::Word)
+    }
+
     /// Parses the value as stored in the database. Named to avoid shadowing
     /// `std::str::FromStr`, which carries different expectations.
     pub fn from_stored(value: &str) -> Option<Self> {
@@ -70,4 +76,28 @@ pub struct DictionaryEntry {
     /// dictionary is larger than the engine's prompt budget.
     #[specta(type = Option<TsNumber>)]
     pub used_at: Option<i64>,
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: DictionaryWriteOutcome, DictionaryWrite
+ * WHAT:  What adding an entry actually did: a new entry, an existing one given
+ *        a new replacement (or re-enabled), or nothing because it was already
+ *        there exactly.
+ * WHY:   Adding the same word twice is normal — from Settings and again from
+ *        the chat — and must read as a confirmation, not an error. The caller
+ *        is told which, so it can say "Already in Dictionary".
+ * WHERE: Returned by create_dictionary_entry (ipc/commands/dictionary.rs).
+ */
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum DictionaryWriteOutcome {
+    Added,
+    Updated,
+    Unchanged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct DictionaryWrite {
+    pub id: DictionaryId,
+    pub outcome: DictionaryWriteOutcome,
 }
