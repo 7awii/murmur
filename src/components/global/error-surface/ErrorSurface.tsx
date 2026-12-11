@@ -1,6 +1,6 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: ErrorSurface, ErrorSurfaceProps, ACTION_LABEL,
- *   ErrorAction, AppError, runErrorAction
+ *   ErrorAction, AppError, runErrorAction, how-to-fix, openHelp
  * WHAT:  Renders an AppError as something a user can act on: the plain-language
  *        message, and the one button its ErrorAction says would fix it.
  * WHY:   AppError is the only error crossing IPC precisely so the UI has one
@@ -9,7 +9,11 @@
  *        re-downloading a model, are performed here rather than re-implemented
  *        by each caller; retry and navigation are callbacks, because only the
  *        host knows what to re-run or where to go. Action wording lives in one
- *        map so the same remedy never reads two ways in two views. `detail` is
+ *        map so the same remedy never reads two ways in two views. "How to
+ *        fix" appears whenever the error names a Help article (Rust decides,
+ *        ErrorCode::help_article) and opens it through open_help, which
+ *        brings the dashboard forward — so it works from the chat and
+ *        onboarding windows too, not only inside the dashboard. `detail` is
  *        never rendered: it is a sqlite or CoreAudio string, which is noise to
  *        the user and a support burden to us.
  * WHERE: Every dashboard view, the model manager and onboarding. Built on
@@ -40,6 +44,7 @@ export interface ErrorSurfaceProps {
 
 export function ErrorSurface({ error, onRetry, onOpenSettings, size, className }: ErrorSurfaceProps) {
   const action = error.action;
+  const helpArticle = error.help_article;
 
   const run = (): void => {
     if (!action) return;
@@ -73,14 +78,27 @@ export function ErrorSurface({ error, onRetry, onOpenSettings, size, className }
       icon={<TriangleAlert className={cn("size-6", error.recoverable ? "text-warning" : "text-danger")} />}
       headline={error.message}
       action={
-        canRun && action ? (
-          <button
-            type="button"
-            onClick={run}
-            className="hairline h-8 rounded-input bg-sunken px-3 text-body text-text-primary transition-colors hover:bg-sunken-strong"
-          >
-            {ACTION_LABEL[action.kind]}
-          </button>
+        (canRun && action) || helpArticle ? (
+          <div className="flex items-center gap-2">
+            {canRun && action ? (
+              <button
+                type="button"
+                onClick={run}
+                className="hairline h-8 rounded-input bg-sunken px-3 text-body text-text-primary transition-colors hover:bg-sunken-strong"
+              >
+                {ACTION_LABEL[action.kind]}
+              </button>
+            ) : null}
+            {helpArticle ? (
+              <button
+                type="button"
+                onClick={() => void commands.openHelp({ article_id: helpArticle })}
+                className="h-8 rounded-input px-3 text-body text-accent transition-colors hover:bg-sunken"
+              >
+                How to fix
+              </button>
+            ) : null}
+          </div>
         ) : null
       }
     />

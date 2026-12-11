@@ -1,7 +1,8 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: types, AudioChunk, SessionState, TranscriptSegment,
  *   EngineCapabilities, SettingValue, LatencyStage, DictionaryEntry, LiveTranscript,
- *   Conversation, ConversationMessage, EngineState, SessionCommand, LastDelivery
+ *   Conversation, ConversationMessage, EngineState, SessionCommand, LastDelivery,
+ *   HelpArticle, HelpCenter
  * WHAT:  Barrel for every shared type in the backend.
  * WHY:   One import path, and one place to look before writing a new type. The
  *        rule that types live only here is what keeps a second, subtly
@@ -16,6 +17,7 @@ pub mod conversation;
 pub mod dictionary;
 pub mod engine;
 pub mod engine_state;
+pub mod help;
 pub mod language;
 pub mod metrics;
 pub mod markdown;
@@ -43,6 +45,9 @@ pub use engine::{
     COMFORTABLE_REALTIME_FACTOR,
 };
 pub use engine_state::EngineState;
+pub use help::{
+    HelpArticle, HelpArticleInput, HelpCenter, HelpSearchInput, HelpSection, HelpSectionGroup,
+};
 pub use metrics::{
     ActivityDay, LanguageCount, LatencyStage, LatencySummary, MetricSample, StatsSummary,
 };

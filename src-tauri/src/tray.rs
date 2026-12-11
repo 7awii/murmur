@@ -1,12 +1,12 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: install_tray, TrayMenu, MENU_VERSION, MENU_DASHBOARD,
- *   MENU_QUIT, show_dashboard, toggle_pill_window
+ *   MENU_HELP, MENU_QUIT, show_dashboard, show_dashboard_at, toggle_pill_window
  * WHAT:  The menu bar item: the only permanently visible part of Murmur, and
  *        the only way to reach the dashboard.
  * WHY:   The app has no Dock icon and no window on launch — it is invisible
  *        until summoned, which is the product. That makes this the sole
  *        affordance, so it has to carry everything a user needs: open the
- *        dashboard, and quit.
+ *        dashboard, get help, and quit.
  *
  *        `show_dashboard` does more than call `show()`, and the extra step is
  *        not optional. With LSUIElement set, the process is an accessory: a
@@ -24,9 +24,11 @@ use tauri::{AppHandle, Manager};
 
 use crate::bootstrap::DASHBOARD_WINDOW;
 use crate::error::{AppError, AppResult};
+use crate::registry::CapabilityKey;
 
 const MENU_VERSION: &str = "version";
 const MENU_DASHBOARD: &str = "dashboard";
+const MENU_HELP: &str = "help";
 const MENU_QUIT: &str = "quit";
 
 /**
@@ -47,6 +49,7 @@ pub fn install_tray(app: &AppHandle) -> AppResult<()> {
     .map_err(menu_error)?;
     let dashboard = MenuItem::with_id(app, MENU_DASHBOARD, "Open Murmur", true, None::<&str>)
         .map_err(menu_error)?;
+    let help = MenuItem::with_id(app, MENU_HELP, "Help", true, None::<&str>).map_err(menu_error)?;
     let separator = PredefinedMenuItem::separator(app).map_err(menu_error)?;
     let quit = MenuItem::with_id(app, MENU_QUIT, "Quit Murmur", true, Some("Cmd+Q"))
         .map_err(menu_error)?;
@@ -54,7 +57,7 @@ pub fn install_tray(app: &AppHandle) -> AppResult<()> {
     let version_separator = PredefinedMenuItem::separator(app).map_err(menu_error)?;
     let menu = Menu::with_items(
         app,
-        &[&version, &version_separator, &dashboard, &separator, &quit],
+        &[&version, &version_separator, &dashboard, &help, &separator, &quit],
     )
     .map_err(menu_error)?;
 
@@ -75,6 +78,7 @@ pub fn install_tray(app: &AppHandle) -> AppResult<()> {
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id().as_ref() {
             MENU_DASHBOARD => show_dashboard(app),
+            MENU_HELP => show_dashboard_at(app, CapabilityKey::Help, None),
             MENU_QUIT => app.exit(0),
             other => tracing::debug!(id = other, "unhandled tray menu item"),
         })
@@ -156,6 +160,38 @@ pub fn show_dashboard(app: &AppHandle) {
     }
 
     tracing::info!("dashboard opened");
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: show_dashboard_at, dashboard_deep_link, route_of
+ * WHAT:  Brings the dashboard to the front on a capability's page, optionally
+ *        at a section within it (`#/<route>/<section>`).
+ * WHY:   The page's route comes from that capability's NavDef in the registry,
+ *        never a string here, and the dashboard routes by URL hash, which is
+ *        addressable from outside the frontend (see use-hash-route.ts) — so a
+ *        deep link needs no event and no listener. The one owner of "open the
+ *        dashboard somewhere", shared by the bubble's Open Settings, the Help
+ *        menu item and an error's How to fix.
+ * WHERE: tray menu (Help), ipc/commands/overlays.rs (open_settings),
+ *        ipc/commands/help.rs (open_help).
+ */
+pub fn show_dashboard_at(app: &AppHandle, page: CapabilityKey, section: Option<&str>) {
+    show_dashboard(app);
+    let route = crate::registry::capability(page)
+        .and_then(|capability| capability.nav.as_ref())
+        .map(|nav| nav.route.clone());
+    let (Some(route), Some(window)) = (route, app.get_webview_window(DASHBOARD_WINDOW)) else {
+        tracing::warn!(page = page.as_str(), "no dashboard page to open");
+        return;
+    };
+    let hash = match section {
+        Some(section) => format!("/{route}/{section}"),
+        None => format!("/{route}"),
+    };
+    let script = format!("window.location.hash = {hash:?};");
+    if let Err(err) = window.eval(&script) {
+        tracing::warn!(error = %err, page = page.as_str(), "could not route the dashboard");
+    }
 }
 
 /**

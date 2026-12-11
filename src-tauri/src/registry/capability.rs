@@ -51,6 +51,8 @@ pub enum CapabilityKey {
     Overlays,
     /// What changed in each version, and the one-time sheet after an update.
     Changelog,
+    /// The Help center: bundled articles, search, "How to fix" on errors.
+    Help,
 }
 
 impl CapabilityKey {
@@ -69,6 +71,7 @@ impl CapabilityKey {
             CapabilityKey::Conversations => "conversations",
             CapabilityKey::Overlays => "overlays",
             CapabilityKey::Changelog => "changelog",
+            CapabilityKey::Help => "help",
         }
     }
 }
@@ -207,6 +210,9 @@ pub struct Capability {
     pub nav: Option<NavDef>,
     pub metrics: Vec<MetricDef>,
     pub hotkey: Option<HotkeyDef>,
+    /// The Help article (help/<id>.md) that explains this feature. Required
+    /// for every capability a user configures; see validate_registry.
+    pub help_article: Option<String>,
 }
 
 impl Capability {

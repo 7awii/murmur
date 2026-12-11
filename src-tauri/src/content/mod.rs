@@ -12,4 +12,5 @@
  */
 
 pub mod changelog;
+pub mod help;
 pub mod markdown;

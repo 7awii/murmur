@@ -103,9 +103,8 @@ export const commands = {
 	/**
 	 * 
 	 *  * WHAT:  "Open Settings" from the bubble's menu: the dashboard, on Settings.
-	 *  * WHY:   The route comes from the Settings capability's nav entry in the
-	 *  *        registry, and the dashboard routes by its URL hash, which is
-	 *  *        addressable from outside the frontend (see use-hash-route.ts).
+	 *  * WHY:   Routing is tray::show_dashboard_at, the one owner of dashboard deep
+	 *  *        links; the route comes from the Settings capability's nav entry.
 	 *  
 	 */
 	openSettings: () => typedError<null, AppError>(__TAURI_INVOKE("open_settings")),
@@ -140,6 +139,12 @@ export const commands = {
 } | null, AppError>(__TAURI_INVOKE("get_whats_new")),
 	/**  Dismissing the sheet: the running version has now been seen. */
 	markWhatsNewSeen: () => typedError<null, AppError>(__TAURI_INVOKE("mark_whats_new_seen")),
+	/**  The Help page: every section, in order, with its articles. */
+	getHelpCenter: () => typedError<HelpCenter, AppError>(__TAURI_INVOKE("get_help_center")),
+	/**  Articles matching every word of the query, best first. */
+	searchHelp: (input: HelpSearchInput) => typedError<HelpArticle[], AppError>(__TAURI_INVOKE("search_help", { input })),
+	/**  "How to fix" from any window: the dashboard, on that article. */
+	openHelp: (input: HelpArticleInput) => typedError<null, AppError>(__TAURI_INVOKE("open_help", { input })),
 };
 
 /** Events */
@@ -190,6 +195,8 @@ export type AppError = {
 	/**  False means the session or operation is over; true means try again. */
 	recoverable: boolean,
 	action: ErrorAction | null,
+	/**  The Help article id behind "How to fix"; set from the code. */
+	help_article: string | null,
 	/**  Underlying cause. Logged, never rendered. */
 	detail: string | null,
 };
@@ -269,6 +276,11 @@ export type Capability = {
 	nav: NavDef | null,
 	metrics: MetricDef[],
 	hotkey: HotkeyDef | null,
+	/**
+	 *  The Help article (help/<id>.md) that explains this feature. Required
+	 *  for every capability a user configures; see validate_registry.
+	 */
+	help_article: string | null,
 };
 
 /**
@@ -291,7 +303,9 @@ export type CapabilityKey =
 /**  Floating windows over every app: the pill, the bubble, the chat. */
 "OVERLAYS" | 
 /**  What changed in each version, and the one-time sheet after an update. */
-"CHANGELOG";
+"CHANGELOG" | 
+/**  The Help center: bundled articles, search, "How to fix" on errors. */
+"HELP";
 
 /**
  * 
@@ -817,6 +831,55 @@ export type ExportFormat = "JSON" | "MARKDOWN" | "PLAIN_TEXT";
 
 export type ExportHistoryInput = {
 	format: ExportFormat,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: HelpArticle
+ *  * WHAT:  One article: its front matter and its parsed body.
+ *  * WHY:   `search_text` is the plain words of title, summary and body, built
+ *  *        once at load so search never re-walks the Markdown.
+ *  
+ */
+export type HelpArticle = {
+	id: string,
+	title: string,
+	summary: string,
+	section: HelpSection,
+	order: number,
+	body: MarkdownBlock[],
+};
+
+/**  `open_help` input: the article to show, by front-matter id. */
+export type HelpArticleInput = {
+	article_id: string,
+};
+
+/**  The whole Help center, sections in page order. */
+export type HelpCenter = {
+	sections: HelpSectionGroup[],
+};
+
+/**  `search_help` input: what the reader typed. */
+export type HelpSearchInput = {
+	query: string,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: HelpSection, help_section_title
+ *  * WHAT:  The five sections, in the order the Help page lists them.
+ *  * WHY:   The front matter writes them kebab-case (`getting-started`); the
+ *  *        title lives here so the page never hardcodes copy.
+ *  
+ */
+export type HelpSection = "GETTING_STARTED" | "FEATURES" | "PRIVACY" | "TROUBLESHOOTING" | "TIPS";
+
+/**  One section of the Help page with its articles in `order`. */
+export type HelpSectionGroup = {
+	section: HelpSection,
+	title: string,
+	articles: HelpArticle[],
 };
 
 /**

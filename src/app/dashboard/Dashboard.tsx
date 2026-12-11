@@ -1,7 +1,7 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: Dashboard, getRegistry, navItems, useHashRoute,
  *   dictationHotkey, StatsView, HistoryView, SettingsView, WhatsNewView,
- *   WhatsNewSheet
+ *   WhatsNewSheet, HelpView
  * WHAT:  The dashboard shell: fetches the registry once, builds the sidebar from
  *        its nav entries, and renders the view for the current route.
  * WHY:   One get_registry for the whole window — the nav, the latency panel's
@@ -24,6 +24,7 @@ import { EmptyState, ErrorBoundary, ErrorSurface, Skeleton, ScrollArea } from "@
 import { PageShell } from "./_components/PageShell";
 import { UpdateNotice } from "./_components/UpdateNotice";
 import { BillingView } from "./billing";
+import { HelpView } from "./help";
 import { WhatsNewSheet, WhatsNewView } from "./whats-new";
 import { navigateTo, useHashRoute } from "./use-hash-route";
 import { dictationModeFrom, type DictationMode } from "@/lib/dictation-mode";
@@ -118,6 +119,8 @@ export function Dashboard() {
                 message: "This view stopped working.",
                 recoverable: true,
                 action: { kind: "RETRY" },
+                // A render crash, not a Rust error: no article (see toAppError).
+                help_article: null,
                 detail: error.message,
               }}
               onRetry={reset}
@@ -174,6 +177,8 @@ function View({
       return <BillingView />;
     case "whats-new":
       return <WhatsNewView />;
+    case "help":
+      return <HelpView route={route} articleId={section} />;
     default:
       return (
         <EmptyState
