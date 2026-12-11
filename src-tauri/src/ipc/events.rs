@@ -2,7 +2,7 @@
  * SOURCE OF TRUTH KEYWORDS: SessionStateChanged, AudioLevelChanged,
  *   ModelDownloadProgress, OnboardingProgress, emit_state, TypedEvent,
  *   TranscriptUpdated, ConversationUpdated, MessageUpserted, PillWordsChanged,
- *   EngineStateChanged
+ *   EngineStateChanged, ChatHoverChanged
  * WHAT:  Every event Rust pushes to the frontend, as typed structs.
  * WHY:   Rust owns domain state and PUSHES it. The frontend never polls and
  *        never keeps a second copy — so the pill cannot show a state the
@@ -20,7 +20,7 @@ use tauri_specta::Event;
 
 use crate::ipc::commands::system::PermissionReport;
 use crate::types::{
-    AudioLevel, Conversation, ConversationMessage, DeliveryKind, DownloadProgress, LiveTranscript,
+    AudioLevel, ChatHoverView, Conversation, ConversationMessage, DeliveryKind, DownloadProgress, LiveTranscript,
     ModelId, ModelState, SessionState,
 };
 
@@ -232,6 +232,18 @@ pub struct UpdateAvailable {
     pub version: String,
     pub current_version: String,
     pub notes: Option<String>,
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: ChatHoverChanged, chat_pin_event
+ * WHAT:  Hover-to-open was turned on or off, or the chat was pinned/unpinned.
+ * WHY:   The pin lives in Rust (overlay/hover.rs) because Rust decides when the
+ *        chat closes; the header only draws it.
+ * WHERE: Emitted by overlay/hover.rs; consumed by src/app/chat (useChatHover).
+ */
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+pub struct ChatHoverChanged {
+    pub hover: ChatHoverView,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]

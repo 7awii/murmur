@@ -2,7 +2,7 @@
  * SOURCE OF TRUTH KEYWORDS: overlay_owner, create_overlays, show_overlay,
  *   hide_overlay, set_overlay_frame, clamp_to_area, anchor_in_area,
  *   remembered_position, overlay_collection_behavior, OVERLAY_WINDOW_LEVEL,
- *   set_overlay_text_input
+ *   set_overlay_text_input, chat_hover, show_without_key, anchored_to
  * WHAT:  The one owner of floating overlay windows. Creates every window the
  *        registry declares (registry/overlays.rs), and is the only code that
  *        shows, hides, animates, places or remembers one.
@@ -25,9 +25,13 @@
  *        The windows are created here from the registry rather than declared
  *        in tauri.conf.json, so a floating window is one entry, not three.
  * WHERE: create_overlays from bootstrap::setup. show/hide/set_frame from the
- *        pill (tray.rs) and, next, the bubble (#13) and chat (#14).
+ *        pill (tray.rs), the bubble and the chat; hover.rs opens and closes the
+ *        chat from the pointer (ticket #36).
  */
 
+mod anchor;
+pub mod hover;
+mod hover_intent;
 mod text_input;
 
 pub use text_input::set_overlay_text_input;
@@ -145,6 +149,7 @@ fn create(app: &AppHandle, def: &'static OverlayDef, db: &Database) -> tauri::Re
     if def.draggable {
         remember_moves(&window, def, db.clone());
     }
+    anchor::follow(app, &window, def);
     tracing::info!(
         overlay = def.label,
         draggable = def.draggable,
@@ -377,14 +382,24 @@ fn show_on_main(app: &AppHandle, key: OverlayKey, generation: u64) {
         return;
     };
 
-    if def.draggable {
+    // An anchored overlay goes beside its anchor; with the anchor off screen
+    // it falls back to the entry's own anchor point, like a draggable one
+    // with nothing remembered.
+    if def.draggable || (def.anchored_to.is_some() && !anchor::place(app, &window, def)) {
         place_draggable(app, &window, def);
     }
     if !def.accepts_clicks {
         let _ = window.set_ignore_cursor_events(true);
     }
-    if let Err(err) = window.show() {
-        tracing::warn!(?key, generation, error = %err, "overlay show failed");
+    // A non-activating panel is ordered front below, never through show():
+    // Tauri's show() is makeKeyAndOrderFront, and the chat's panel class MAY
+    // become key (text_input.rs) — a key non-activating panel takes the
+    // user's keystrokes from the document they are typing in. Ticket #36
+    // opens the chat on hover, so this would fire with every pass.
+    if !shows_without_key(def) {
+        if let Err(err) = window.show() {
+            tracing::warn!(?key, generation, error = %err, "overlay show failed");
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -408,6 +423,7 @@ fn show_on_main(app: &AppHandle, key: OverlayKey, generation: u64) {
                 behavior_after = ns_window.collectionBehavior().0,
                 level = ns_window.level(),
                 alpha = ns_window.alphaValue(),
+                key_window = ns_window.isKeyWindow(),
                 x = frame.origin.x,
                 y = frame.origin.y,
                 width = frame.size.width,
@@ -416,6 +432,17 @@ fn show_on_main(app: &AppHandle, key: OverlayKey, generation: u64) {
             );
         }
     }
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: show_without_key
+ * WHAT:  Whether an overlay is shown by ordering it front only, never made key.
+ * WHY:   Every non-activating overlay: showing one must not move keyboard
+ *        focus. Only an explicit text field asks for key (text_input.rs).
+ *        Off macOS there is no orderFrontRegardless, so show() is the show.
+ */
+fn shows_without_key(def: &OverlayDef) -> bool {
+    cfg!(target_os = "macos") && def.non_activating
 }
 
 /// How an overlay leaves: a short fade while drifting up (kept) or down
@@ -867,6 +894,17 @@ mod tests {
             load_position(db, crate::registry::keys::OVERLAY_BUBBLE_POSITION),
             Some(spot)
         );
+    }
+
+    /// Showing the chat — now on every hover — must never make it key, or it
+    /// would take the keystrokes of the app the user is typing in.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn clickable_overlays_are_shown_without_becoming_key() {
+        for key in [OverlayKey::Bubble, OverlayKey::Chat] {
+            let def = overlay_def(key).expect("declared");
+            assert!(shows_without_key(def), "{key:?} would be made key on show");
+        }
     }
 
     /// Every overlay's glass radius can round its window, and the bubble's

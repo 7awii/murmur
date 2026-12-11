@@ -4,7 +4,9 @@
  * WHAT:  The floating bubble: the Murmur mark at rest, the live waveform while
  *        recording, the state dot when something needs attention. Click to
  *        start or stop dictation, double-click to open or close the chat
- *        window, drag to move, right-click for its menu.
+ *        window, drag to move, right-click for its menu. Resting the pointer on
+ *        it opens the chat too — decided in Rust (overlay/hover.rs), which
+ *        reads the pointer from AppKit, so nothing here listens for hover.
  * WHY:   Every decision that matters is made in Rust, and this file only
  *        reports what the pointer did:
  *          - The click count goes to `bubble_click`, whose ClickGate decides

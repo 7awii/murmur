@@ -1,6 +1,7 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: OVERLAYS, OverlayDef, overlay_def, overlay_for_label,
- *   floating_windows_registry, pill_overlay, bubble_overlay, chat_overlay
+ *   floating_windows_registry, pill_overlay, bubble_overlay, chat_overlay,
+ *   anchored_to
  * WHAT:  The table of floating overlay windows: one entry per window, with
  *        everything the overlay owner needs to create, show and place it.
  * WHY:   These windows used to be declared three times — a block in
@@ -66,6 +67,14 @@ pub struct OverlayDef {
     pub radius_token: &'static str,
     /// The internal setting its remembered position is stored under.
     pub position_setting: Option<&'static str>,
+    /**
+     * SOURCE OF TRUTH KEYWORDS: anchored_to, anchored_overlay
+     * The overlay it is attached to: placed beside that one on every show and
+     * moved with it while it is dragged (overlay/anchor.rs), so the two read as
+     * one object. An anchored overlay has no position of its own — it is
+     * neither draggable nor remembered.
+     */
+    pub anchored_to: Option<OverlayKey>,
 }
 
 pub static OVERLAYS: &[OverlayDef] = &[
@@ -82,6 +91,7 @@ pub static OVERLAYS: &[OverlayDef] = &[
         material: OverlayMaterial::Hud,
         radius_token: "--radius-pill",
         position_setting: None,
+        anchored_to: None,
     },
     OverlayDef {
         key: OverlayKey::Bubble,
@@ -96,20 +106,23 @@ pub static OVERLAYS: &[OverlayDef] = &[
         material: OverlayMaterial::Hud,
         radius_token: "--radius-bubble",
         position_setting: Some(keys::OVERLAY_BUBBLE_POSITION),
+        anchored_to: None,
     },
     OverlayDef {
         key: OverlayKey::Chat,
         label: "chat",
         page: "chat.html",
         size: (360.0, 420.0),
+        // Only if the bubble is missing; normally anchored_to places it.
         anchor: OverlayAnchor::Center,
-        draggable: true,
+        draggable: false,
         accepts_clicks: true,
         non_activating: true,
         accepts_text_input: true,
         material: OverlayMaterial::Popover,
         radius_token: "--radius-window",
-        position_setting: Some(keys::OVERLAY_CHAT_POSITION),
+        position_setting: None,
+        anchored_to: Some(OverlayKey::Bubble),
     },
 ];
 
@@ -199,6 +212,24 @@ mod tests {
                 assert!(setting.internal, "`{key}` is app state, not a preference");
             }
         }
+    }
+
+    /// An anchored overlay follows its anchor: it cannot also be dragged or
+    /// remember a place of its own, and its anchor must be one that moves.
+    #[test]
+    fn anchored_overlays_have_no_position_of_their_own() {
+        for def in OVERLAYS {
+            let Some(anchor) = def.anchored_to else { continue };
+            assert!(!def.draggable && def.position_setting.is_none(), "{:?}", def.key);
+            assert_ne!(anchor, def.key, "{:?} is anchored to itself", def.key);
+            let anchor = overlay_def(anchor).expect("the anchor is an overlay");
+            assert!(anchor.anchored_to.is_none(), "anchors do not chain");
+        }
+        assert_eq!(
+            overlay_def(OverlayKey::Chat).and_then(|def| def.anchored_to),
+            Some(OverlayKey::Bubble),
+            "the chat is attached to the bubble (ticket #36)"
+        );
     }
 
     /// An overlay that takes clicks must never activate Murmur when clicked.

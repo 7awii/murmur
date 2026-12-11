@@ -1,6 +1,7 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: OverlayKey, OverlayAnchor, OverlayMaterial,
- *   OverlayPosition, ScreenArea, overlay_position_setting, floating_window
+ *   OverlayPosition, ScreenArea, overlay_position_setting, floating_window,
+ *   ChatHold, ChatHoverView
  * WHAT:  The vocabulary of floating overlay windows: which one, where it sits
  *        by default, what glass it wears, and a remembered position.
  * WHY:   Types live here and nowhere else (CLAUDE.md §4). The registry
@@ -97,6 +98,39 @@ impl ScreenArea {
             && point.x < self.x + self.width
             && point.y < self.y + self.height
     }
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: ChatHold, chat_hold, hold_chat_open
+ * WHAT:  Something in the chat window that must keep a hover-opened chat open
+ *        while it lasts, reported by the chat webview.
+ * WHY:   The hover owner (overlay/hover.rs) sees the pointer, not the page:
+ *        only the page knows a menu is open. The correction field is NOT here —
+ *        set_chat_text_input already tells Rust, and the hover owner listens to
+ *        that one report rather than a second copy of it.
+ * WHERE: set_chat_hold (ipc/commands/chat_hover.rs), from src/app/chat/Chat.tsx.
+ */
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ChatHold {
+    /// The header's dictation menu is open; its list can reach past the window.
+    Menu,
+}
+
+/**
+ * SOURCE OF TRUTH KEYWORDS: ChatHoverView, chat_pinned, open_on_hover_view
+ * WHAT:  What the chat header draws about hover: whether hover-to-open is on
+ *        (`chat.open_on_hover`) and whether the chat is pinned open.
+ * WHY:   Rust owns both; the header's pin draws this and asks Rust to change
+ *        it, never keeping its own copy. The pin is session state, not a
+ *        preference: it is in memory and starts off at every launch, like the
+ *        chat itself starts closed.
+ * WHERE: get_chat_hover and ChatHoverChanged; read by src/app/chat.
+ */
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ChatHoverView {
+    pub enabled: bool,
+    pub pinned: bool,
 }
 
 #[cfg(test)]

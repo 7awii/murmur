@@ -223,6 +223,8 @@ pub async fn set_chat_text_input(
 ) -> Result<(), AppError> {
     execute(&state, CHAT_TEXT_INPUT, input, |ctx, input| async move {
         crate::overlay::set_overlay_text_input(&ctx.state.app, OverlayKey::Chat, input.active);
+        // An open field also keeps a hover-opened chat from closing on leave.
+        crate::overlay::hover::set_text_input(input.active);
         Ok(())
     })
     .await

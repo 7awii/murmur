@@ -106,6 +106,10 @@
   /* How far the pointer must move before a press on the bubble is a drag and
    * not a click (docs/04 §7a). */
   --bubble-drag-threshold: 4px;
+  /* The space between the bubble and the chat attached to it (docs/04 §7a).
+   * Read by src-tauri: it places the chat and counts this gap as "over us" so
+   * crossing it never closes a hover-opened chat. */
+  --bubble-chat-gap: 8px;
   /* The WINDOW's corner radius — the whole app as one rounded object. Read by
    * src-tauri so the native vibrancy is cut to the same shape; a CSS-only round
    * here would leave the effect view's square corners poking out past it, which
