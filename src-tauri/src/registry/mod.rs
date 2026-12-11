@@ -685,8 +685,14 @@ fn build_capabilities() -> Vec<Capability> {
                     SettingSection::General,
                     true,
                 ),
+                toggle(
+                    keys::CHAT_OPEN_ON_HOVER,
+                    "Open the chat on hover",
+                    "Rest the pointer on the bubble to open the chat; move away from both and it closes. Pin it in the chat to keep it open.",
+                    SettingSection::General,
+                    true,
+                ),
                 remembered_position(keys::OVERLAY_BUBBLE_POSITION, "Bubble position"),
-                remembered_position(keys::OVERLAY_CHAT_POSITION, "Chat window position"),
             ],
         },
         Capability {
@@ -838,7 +844,6 @@ mod tests {
             vec![
                 keys::ONBOARDING_COMPLETE,
                 keys::OVERLAY_BUBBLE_POSITION,
-                keys::OVERLAY_CHAT_POSITION
             ]
         );
     }
@@ -875,9 +880,9 @@ mod tests {
             keys::CHECK_UPDATES,
             keys::ONBOARDING_COMPLETE,
             keys::OVERLAY_BUBBLE_POSITION,
-            keys::OVERLAY_CHAT_POSITION,
             keys::BUBBLE_ENABLED,
             keys::PILL_SHOW_LIVE_WORDS,
+            keys::CHAT_OPEN_ON_HOVER,
         ] {
             assert!(
                 setting_def(key).is_some(),

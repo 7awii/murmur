@@ -12,10 +12,12 @@
  *        Was ThreadSwitcher, which switched between separate threads; the
  *        chat is now one continuous feed, so picking a dictation moves the
  *        reader through it instead.
+ *        onOpenChange reports the menu's state, so a hover-opened chat is not
+ *        closed while the list reaches past its window.
  * WHERE: The header of src/app/chat/Chat.tsx, fed by useConversationFeed.
  */
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useDismiss } from "@/lib";
 
@@ -33,12 +35,18 @@ export interface DictationJumperProps {
   /** Newest first. */
   dictations: readonly DictationJump[];
   onJump: (id: string) => void;
+  /** Told whenever the menu opens or closes (the chat holds itself open). */
+  onOpenChange?: (open: boolean) => void;
 }
 
-export function DictationJumper({ title, dictations, onJump }: DictationJumperProps) {
+export function DictationJumper({ title, dictations, onJump, onOpenChange }: DictationJumperProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
+
+  useEffect(() => {
+    onOpenChange?.(open);
+  }, [open, onOpenChange]);
 
   useDismiss(open, rootRef, () => setOpen(false));
 

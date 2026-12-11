@@ -95,6 +95,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::overlays::close_chat,
             commands::overlays::set_chat_text_input,
             commands::overlays::open_settings,
+            commands::chat_hover::get_chat_hover,
+            commands::chat_hover::set_chat_pinned,
+            commands::chat_hover::set_chat_hold,
             // Updates
             commands::updates::get_app_version,
             commands::updates::check_for_update,
@@ -105,6 +108,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             events::TranscriptDelivered,
             events::TranscriptUpdated,
             events::PillWordsChanged,
+            events::ChatHoverChanged,
             events::ConversationUpdated,
             events::MessageUpserted,
             events::PermissionsChanged,

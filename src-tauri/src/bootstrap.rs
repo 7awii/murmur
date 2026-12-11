@@ -922,6 +922,7 @@ fn watch_settings_for_rebinds(app: &AppHandle) {
     // with the database if a LaunchAgent was removed by hand or a previous run
     // failed to apply a change.
     apply_launch_at_login(app);
+    crate::overlay::hover::apply_setting(app);
     apply_bubble_visibility(app);
     crate::pill_words::apply_setting(app);
 
@@ -945,6 +946,9 @@ fn watch_settings_for_rebinds(app: &AppHandle) {
         if touched(keys::PILL_SHOW_LIVE_WORDS) {
             crate::pill_words::apply_setting(&handler_app);
         }
+        if touched(keys::CHAT_OPEN_ON_HOVER) {
+            crate::overlay::hover::apply_setting(&handler_app);
+        }
     });
 }
 
@@ -965,11 +969,14 @@ fn apply_bubble_visibility(app: &AppHandle) {
         .ok()
         .flatten();
     let declared = registry::setting_def(keys::BUBBLE_ENABLED).map(|def| def.default.clone());
-    if bubble_enabled(stored, declared) {
+    let shown = bubble_enabled(stored, declared);
+    if shown {
         crate::overlay::show_overlay(app, crate::types::OverlayKey::Bubble);
     } else {
         crate::overlay::hide_overlay(app, crate::types::OverlayKey::Bubble, None);
     }
+    // Hover-to-open tracks the pointer only while the bubble is on screen.
+    crate::overlay::hover::track_bubble(app, shown);
 }
 
 /// The stored toggle, else the registry default, else off.
