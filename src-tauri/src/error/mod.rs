@@ -40,6 +40,9 @@ pub enum ErrorCode {
     /// back yet. Distinct from Denied, which means the user already said no.
     /// See AppError::microphone_pending.
     MicrophonePending,
+    /// System audio (the other side of a meeting) needs Screen & System Audio
+    /// Recording. See AppError::screen_recording_denied.
+    ScreenRecordingDenied,
 
     // ── Audio ────────────────────────────────────────────────────────────
     AudioDeviceUnavailable,
@@ -98,6 +101,8 @@ pub enum ErrorCode {
 pub enum PrivacyPane {
     Microphone,
     Accessibility,
+    /// Privacy & Security > Screen & System Audio Recording.
+    ScreenRecording,
 }
 
 /**
@@ -213,6 +218,30 @@ impl AppError {
         .recoverable()
         .with_action(ErrorAction::OpenPrivacyPane {
             pane: PrivacyPane::Accessibility,
+        })
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: screen_recording_denied, system_audio_permission
+     * WHAT:  System audio cannot be captured without Screen & System Audio
+     *        Recording.
+     * WHY:   One error for "never asked" and "refused": macOS exposes only a
+     *        granted/not-granted boolean for this grant, so the two cannot be
+     *        told apart. The first request shows the dialog; after that the
+     *        pane is the only way. The grant also only takes effect after the
+     *        app is reopened, which the message says so a correct grant is not
+     *        mistaken for a broken one.
+     * WHERE: The factory preflight for capabilities that require
+     *        OsPermission::ScreenRecording, and the system-audio adapter.
+     */
+    pub fn screen_recording_denied() -> Self {
+        Self::new(
+            ErrorCode::ScreenRecordingDenied,
+            "Murmur needs Screen & System Audio Recording to hear the other side of your meetings. Allow it in System Settings, then reopen Murmur.",
+        )
+        .recoverable()
+        .with_action(ErrorAction::OpenPrivacyPane {
+            pane: PrivacyPane::ScreenRecording,
         })
     }
 

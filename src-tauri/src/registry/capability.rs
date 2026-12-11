@@ -49,6 +49,8 @@ pub enum CapabilityKey {
     Conversations,
     /// Floating windows over every app: the pill, the bubble, the chat.
     Overlays,
+    /// Recording a meeting: your microphone plus what the Mac is playing.
+    Meetings,
 }
 
 impl CapabilityKey {
@@ -66,6 +68,7 @@ impl CapabilityKey {
             CapabilityKey::Updates => "updates",
             CapabilityKey::Conversations => "conversations",
             CapabilityKey::Overlays => "overlays",
+            CapabilityKey::Meetings => "meetings",
         }
     }
 }

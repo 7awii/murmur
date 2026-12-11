@@ -319,6 +319,9 @@ fn build_with_permissions(
         audio: Arc::new(ReplayAudioSource {
             samples: Arc::new(samples),
         }),
+        system_audio: Arc::new(ReplayAudioSource {
+            samples: Arc::new(Vec::new()),
+        }),
         enhancer: Arc::new(RuleEnhancer::new()),
         injector: Arc::clone(&injector) as Arc<dyn TextInjector>,
         models: Arc::new(UnusedModelStore),
