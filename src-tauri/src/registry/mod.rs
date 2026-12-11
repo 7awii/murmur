@@ -233,6 +233,7 @@ fn build_capabilities() -> Vec<Capability> {
     vec![
         Capability {
             key: CapabilityKey::Dictation,
+            help_article: Some(text("dictation")),
             name: text("Dictation"),
             description: text("Press a hotkey, talk, press it again — your words are pasted where you were typing."),
             requires: vec![OsPermission::Microphone],
@@ -332,6 +333,7 @@ fn build_capabilities() -> Vec<Capability> {
         },
         Capability {
             key: CapabilityKey::Models,
+            help_article: Some(text("choosing-a-model")),
             name: text("Transcription"),
             description: text("The speech recognition model and the language it listens for."),
             requires: vec![],
@@ -415,6 +417,7 @@ fn build_capabilities() -> Vec<Capability> {
         },
         Capability {
             key: CapabilityKey::Settings,
+            help_article: Some(text("paste-problems")),
             name: text("Output"),
             description: text("What happens to your words once they are transcribed."),
             // Accessibility is NOT required: without it delivery degrades to
@@ -557,6 +560,7 @@ fn build_capabilities() -> Vec<Capability> {
          */
         Capability {
             key: CapabilityKey::Billing,
+            help_article: None,
             name: text("Billing"),
             description: text("What Murmur costs, which is nothing."),
             requires: vec![],
@@ -574,6 +578,7 @@ fn build_capabilities() -> Vec<Capability> {
         },
         Capability {
             key: CapabilityKey::History,
+            help_article: Some(text("chat-window")),
             name: text("History"),
             description: text("Everything you have dictated, searchable, on this machine only."),
             requires: vec![],
@@ -600,6 +605,7 @@ fn build_capabilities() -> Vec<Capability> {
         },
         Capability {
             key: CapabilityKey::Stats,
+            help_article: None,
             name: text("Stats"),
             description: text("How much you have dictated, and how fast Murmur actually is."),
             requires: vec![],
@@ -616,6 +622,7 @@ fn build_capabilities() -> Vec<Capability> {
         },
         Capability {
             key: CapabilityKey::Dictionary,
+            help_article: Some(text("fix-a-word")),
             name: text("Dictionary"),
             description: text("Names and jargon the model keeps getting wrong, and what they should be."),
             requires: vec![],
@@ -629,6 +636,7 @@ fn build_capabilities() -> Vec<Capability> {
         },
         Capability {
             key: CapabilityKey::Onboarding,
+            help_article: Some(text("first-launch")),
             name: text("Setup"),
             description: text("First-run permissions, model download, and a hotkey test."),
             requires: vec![],
@@ -646,6 +654,7 @@ fn build_capabilities() -> Vec<Capability> {
         },
         Capability {
             key: CapabilityKey::Conversations,
+            help_article: Some(text("chat-window")),
             name: text("Conversations"),
             description: text("Each dictation as a thread, live while you speak, on this machine only."),
             requires: vec![],
@@ -663,6 +672,7 @@ fn build_capabilities() -> Vec<Capability> {
          */
         Capability {
             key: CapabilityKey::Overlays,
+            help_article: Some(text("bubble")),
             name: text("Floating windows"),
             description: text("The pill, the bubble and the chat window, above every app."),
             requires: vec![],
@@ -704,6 +714,7 @@ fn build_capabilities() -> Vec<Capability> {
          */
         Capability {
             key: CapabilityKey::Meetings,
+            help_article: None,
             name: text("Meetings"),
             description: text("Record both sides of a call — your microphone and what your Mac plays — transcribed on this Mac."),
             requires: vec![OsPermission::Microphone, OsPermission::ScreenRecording],
@@ -713,8 +724,67 @@ fn build_capabilities() -> Vec<Capability> {
             metrics: vec![],
             settings: vec![],
         },
+        /*
+         * SOURCE OF TRUTH KEYWORDS: changelog_capability, whats_new_nav
+         * What's new: the bundled CHANGELOG.md as a page, and the one-time
+         * sheet after an update. Which version was last seen is app state.
+         */
+        Capability {
+            key: CapabilityKey::Changelog,
+            help_article: None,
+            name: text("What's new"),
+            description: text("What changed in this version of Murmur, and in every version before it."),
+            requires: vec![],
+            engine_needs: vec![],
+            nav: Some(NavDef {
+                label: text("What's new"),
+                route: text("whats-new"),
+                icon: text("Sparkles"),
+                order: 32,
+            }),
+            hotkey: None,
+            metrics: vec![],
+            settings: vec![internal(SettingDef {
+                key: text(keys::LAST_SEEN_VERSION),
+                label: text("Last seen version"),
+                description: text("The version whose What's new has been shown."),
+                section: SettingSection::General,
+                kind: SettingKind::Text {
+                    placeholder: None,
+                    max_len: Some(32),
+                },
+                default: SettingValue::Text(String::new()),
+                requires_engine: vec![],
+                requires_permission: vec![],
+                advanced: false,
+                internal: false,
+            })],
+        },
+        /*
+         * SOURCE OF TRUTH KEYWORDS: help_capability, help_nav
+         * The Help center: the bundled help/ articles as a page with search,
+         * reached from the sidebar, the menu bar and an error's "How to fix".
+         */
+        Capability {
+            key: CapabilityKey::Help,
+            help_article: None,
+            name: text("Help"),
+            description: text("How to use Murmur, and how to fix it when something goes wrong."),
+            requires: vec![],
+            engine_needs: vec![],
+            nav: Some(NavDef {
+                label: text("Help"),
+                route: text("help"),
+                icon: text("LifeBuoy"),
+                order: 34,
+            }),
+            hotkey: None,
+            metrics: vec![],
+            settings: vec![],
+        },
         Capability {
             key: CapabilityKey::Updates,
+            help_article: Some(text("accessibility-after-update")),
             name: text("Updates"),
             description: text("Signed updates from GitHub Releases."),
             requires: vec![],
@@ -788,7 +858,8 @@ pub fn snapshot() -> RegistrySnapshot {
 /**
  * SOURCE OF TRUTH KEYWORDS: validate_registry
  * WHAT:  Self-check over the table: unique setting keys, unique capability
- *        keys, and every default matching its declared control kind.
+ *        keys, every default matching its declared control kind, and every
+ *        help_article existing (required for user-facing capabilities).
  * WHY:   These are the mistakes that are invisible at compile time and silent
  *        at runtime — a duplicated key means one setting quietly shadows
  *        another, and a default of the wrong type means a control renders
@@ -803,6 +874,22 @@ pub fn validate_registry() -> Result<(), Vec<String>> {
 
     for capability in CAPABILITIES.iter() {
         *seen_capabilities.entry(capability.key).or_insert(0) += 1;
+
+        // A feature the user configures (a visible setting or a hotkey) must
+        // explain itself; pages that only show things may.
+        let user_facing = capability.hotkey.is_some()
+            || capability.settings.iter().any(|setting| !setting.internal);
+        match capability.help_article.as_deref() {
+            Some(id) if crate::content::help::help_article(id).is_none() => problems.push(format!(
+                "capability `{}` points at help article `{id}`, which is not in help/",
+                capability.key.as_str()
+            )),
+            None if user_facing => problems.push(format!(
+                "capability `{}` has user-facing settings but no help_article",
+                capability.key.as_str()
+            )),
+            _ => {}
+        }
 
         for setting in &capability.settings {
             *seen_settings.entry(setting.key.as_str()).or_insert(0) += 1;
@@ -862,6 +949,7 @@ mod tests {
             vec![
                 keys::ONBOARDING_COMPLETE,
                 keys::OVERLAY_BUBBLE_POSITION,
+                keys::LAST_SEEN_VERSION,
             ]
         );
     }
@@ -901,6 +989,7 @@ mod tests {
             keys::BUBBLE_ENABLED,
             keys::PILL_SHOW_LIVE_WORDS,
             keys::CHAT_OPEN_ON_HOVER,
+            keys::LAST_SEEN_VERSION,
         ] {
             assert!(
                 setting_def(key).is_some(),

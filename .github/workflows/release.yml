@@ -1,4 +1,4 @@
-# SOURCE OF TRUTH KEYWORDS: release, tauri-action, universal-apple-darwin,
+# SOURCE OF TRUTH KEYWORDS: release, tauri-action, universal-apple-darwin, release_notes,
 #   TAURI_SIGNING_PRIVATE_KEY, latest.json, notarization, updater-artifacts
 # WHAT:  Tag `v*` -> universal macOS build -> signed updater artifacts -> a
 #        GitHub Release carrying the DMG and latest.json.
@@ -209,6 +209,39 @@ jobs:
           echo "identities available to codesign:"
           security find-identity -v -p codesigning "$KC"
 
+      # SOURCE OF TRUTH KEYWORDS: release_notes, changelog_section
+      # The release body is the tagged version's section of CHANGELOG.md — the
+      # same file the app bundles for its What's new page — so GitHub and the
+      # app can never say different things. The section runs from its
+      # `## [x.y.z]` heading to the next `## ` heading. A tag with no section
+      # fails HERE, in seconds, rather than publishing a release with no notes;
+      # content/changelog.rs asserts in `cargo test` that the package version
+      # has one.
+      - name: Release notes from CHANGELOG.md
+        id: notes
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          awk -v version="$VERSION" '
+            index($0, "## [" version "]") == 1 { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "::error::CHANGELOG.md has no section for $VERSION — add '## [$VERSION]' before tagging."
+            exit 1
+          fi
+          {
+            echo "body<<MURMUR_NOTES_EOF"
+            cat release-notes.md
+            echo
+            echo "---"
+            echo "Download the DMG below. First time on this Mac? Right-click Murmur in Applications and choose **Open**. After updating, re-allow Murmur in System Settings › Privacy & Security › Accessibility."
+            echo "MURMUR_NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Build, sign and publish
         uses: tauri-apps/tauri-action@v0
         env:
@@ -233,7 +266,7 @@ jobs:
         with:
           tagName: ${{ inputs.tag || github.ref_name }}
           releaseName: "Murmur __VERSION__"
-          releaseBody: "See the assets below to download and install."
+          releaseBody: ${{ steps.notes.outputs.body }}
           # Published as a draft: the DMG should be opened and launched once
           # before anyone is told it exists. Publishing the release is what
           # points latest.json at it, so a broken build is never something

@@ -1,6 +1,7 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: Dashboard, getRegistry, navItems, useHashRoute,
- *   dictationHotkey, StatsView, HistoryView, SettingsView
+ *   dictationHotkey, StatsView, HistoryView, SettingsView, WhatsNewView,
+ *   WhatsNewSheet, HelpView
  * WHAT:  The dashboard shell: fetches the registry once, builds the sidebar from
  *        its nav entries, and renders the view for the current route.
  * WHY:   One get_registry for the whole window — the nav, the latency panel's
@@ -16,13 +17,15 @@
  */
 
 import { useMemo } from "react";
-import { commands, type HotkeyBinding, type NavDef, type RegistrySnapshot, type SettingValue } from "@/lib/bindings";
+import { commands, type CapabilityKey, type HotkeyBinding, type NavDef, type RegistrySnapshot, type SettingValue } from "@/lib/bindings";
 import { useCommand } from "@/lib/ipc";
 import { useSettings } from "./use-settings";
 import { EmptyState, ErrorBoundary, ErrorSurface, Skeleton, ScrollArea } from "@/components/global";
 import { PageShell } from "./_components/PageShell";
 import { UpdateNotice } from "./_components/UpdateNotice";
 import { BillingView } from "./billing";
+import { HelpView } from "./help";
+import { WhatsNewSheet, WhatsNewView } from "./whats-new";
 import { navigateTo, useHashRoute } from "./use-hash-route";
 import { dictationModeFrom, type DictationMode } from "@/lib/dictation-mode";
 import { useTauriEvent } from "@/lib/use-event";
@@ -49,6 +52,11 @@ function dictationHotkey(
     return override?.type === "HOTKEY" ? override.value : hotkey.default;
   }
   return null;
+}
+
+/** The nav route a capability declares, so links to a page never hardcode it. */
+function routeOf(registry: RegistrySnapshot | null, key: CapabilityKey): string | null {
+  return registry?.capabilities.find((capability) => capability.key === key)?.nav?.route ?? null;
 }
 
 export function Dashboard() {
@@ -111,6 +119,8 @@ export function Dashboard() {
                 message: "This view stopped working.",
                 recoverable: true,
                 action: { kind: "RETRY" },
+                // A render crash, not a Rust error: no article (see toAppError).
+                help_article: null,
                 detail: error.message,
               }}
               onRetry={reset}
@@ -135,6 +145,7 @@ export function Dashboard() {
         </PageShell>
         <UpdateNotice />
       </div>
+      <WhatsNewSheet changelogRoute={routeOf(registry.data, "CHANGELOG")} />
     </main>
   );
 }
@@ -164,6 +175,10 @@ function View({
       return <SettingsView registry={registry} section={section} />;
     case "billing":
       return <BillingView />;
+    case "whats-new":
+      return <WhatsNewView />;
+    case "help":
+      return <HelpView route={route} articleId={section} />;
     default:
       return (
         <EmptyState

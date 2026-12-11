@@ -1,7 +1,8 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: types, AudioChunk, SessionState, TranscriptSegment,
  *   EngineCapabilities, SettingValue, LatencyStage, DictionaryEntry, LiveTranscript,
- *   Conversation, ConversationMessage, EngineState, SessionCommand, LastDelivery
+ *   Conversation, ConversationMessage, EngineState, SessionCommand, LastDelivery,
+ *   HelpArticle, HelpCenter
  * WHAT:  Barrel for every shared type in the backend.
  * WHY:   One import path, and one place to look before writing a new type. The
  *        rule that types live only here is what keeps a second, subtly
@@ -11,12 +12,15 @@
  */
 
 pub mod audio;
+pub mod changelog;
 pub mod conversation;
 pub mod dictionary;
 pub mod engine;
 pub mod engine_state;
+pub mod help;
 pub mod language;
 pub mod metrics;
+pub mod markdown;
 pub mod numeric;
 pub mod overlay;
 pub mod session;
@@ -25,6 +29,7 @@ pub mod transcript;
 pub mod voice_command;
 
 pub use audio::{AudioChunk, AudioLevel, CaptureMode, ChunkKind, DeviceInfo, TARGET_SAMPLE_RATE};
+pub use changelog::{Changelog, ChangelogRelease, ChangelogSection};
 pub use conversation::{
     Conversation, ConversationCursor, ConversationId, ConversationKind, ConversationMessage,
     ConversationPage, ConversationThread, MessageId, MessageKind,
@@ -32,6 +37,7 @@ pub use conversation::{
 pub use dictionary::{
     DictionaryEntry, DictionaryId, DictionaryWrite, DictionaryWriteOutcome, MatchKind,
 };
+pub use markdown::{CalloutTone, MarkdownBlock, MarkdownDoc, MarkdownInline, MarkdownLink};
 pub use language::{language_label, language_options, LanguageOption, AUTO_LANGUAGE};
 pub use engine::{
     is_slow_hardware, DownloadProgress, EngineCapabilities, EngineFeature, EngineId,
@@ -39,6 +45,9 @@ pub use engine::{
     COMFORTABLE_REALTIME_FACTOR,
 };
 pub use engine_state::EngineState;
+pub use help::{
+    HelpArticle, HelpArticleInput, HelpCenter, HelpSearchInput, HelpSection, HelpSectionGroup,
+};
 pub use metrics::{
     ActivityDay, LanguageCount, LatencyStage, LatencySummary, MetricSample, StatsSummary,
 };

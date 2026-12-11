@@ -31,6 +31,7 @@
   --color-elevated: var(--surface-elevated);
   --color-sunken: var(--surface-sunken);
   --color-sunken-strong: var(--surface-sunken-strong);
+  --color-scrim: var(--surface-scrim);
   --color-opaque: var(--surface-opaque);
   --color-opaque-elevated: var(--surface-opaque-elevated);
 

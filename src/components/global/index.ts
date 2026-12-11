@@ -2,7 +2,7 @@
  * SOURCE OF TRUTH KEYWORDS: global-components-barrel, GlassPanel, StatCard,
  *   DataList, SettingControl, EmptyState, ErrorSurface, ErrorBoundary, ProgressBar, Skeleton,
  *   CountdownRing, Waveform, Keycap, LiveWaveform, StateDot, ChatThread,
- *   ChatBubble, ChatComposer, LiveWords
+ *   ChatBubble, ChatComposer, LiveWords, MarkdownView, Sheet
  * WHAT:  The global component library — every primitive reusable across routes.
  * WHY:   One import path for the whole set, so a route never reaches into a
  *        component folder and no two routes disagree about where a primitive
@@ -31,3 +31,5 @@ export * from "./live-waveform";
 export * from "./live-words";
 export * from "./state-dot";
 export * from "./chat-thread";
+export * from "./markdown-view";
+export * from "./sheet";

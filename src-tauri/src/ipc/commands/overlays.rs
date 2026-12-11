@@ -20,12 +20,12 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use tauri::{AppHandle, Manager, State};
+use tauri::State;
 
 use crate::error::AppError;
 use crate::ipc::context::AppState;
 use crate::ipc::factory::{execute, CommandSpec, Validate};
-use crate::registry::{self, keys, CapabilityKey};
+use crate::registry::{keys, CapabilityKey};
 use crate::services;
 use crate::telemetry::now_ms;
 use crate::types::{OverlayKey, SettingValue};
@@ -234,36 +234,18 @@ const SETTINGS: CommandSpec = CommandSpec::new("open_settings", CapabilityKey::O
 
 /**
  * WHAT:  "Open Settings" from the bubble's menu: the dashboard, on Settings.
- * WHY:   The route comes from the Settings capability's nav entry in the
- *        registry, and the dashboard routes by its URL hash, which is
- *        addressable from outside the frontend (see use-hash-route.ts).
+ * WHY:   Routing is tray::show_dashboard_at, the one owner of dashboard deep
+ *        links; the route comes from the Settings capability's nav entry.
  */
 #[tauri::command]
 #[specta::specta]
 pub async fn open_settings(state: State<'_, AppState>) -> Result<(), AppError> {
     execute(&state, SETTINGS, (), |ctx, ()| async move {
         let app = ctx.state.app.clone();
-        open_dashboard_settings(&app);
+        crate::tray::show_dashboard_at(&app, CapabilityKey::Settings, None);
         Ok(())
     })
     .await
-}
-
-fn open_dashboard_settings(app: &AppHandle) {
-    crate::tray::show_dashboard(app);
-    let route = registry::capability(CapabilityKey::Settings)
-        .and_then(|capability| capability.nav.as_ref())
-        .map(|nav| nav.route.clone());
-    let (Some(route), Some(window)) = (
-        route,
-        app.get_webview_window(crate::bootstrap::DASHBOARD_WINDOW),
-    ) else {
-        return;
-    };
-    let script = format!("window.location.hash = {:?};", format!("/{route}"));
-    if let Err(err) = window.eval(&script) {
-        tracing::warn!(error = %err, "could not route the dashboard to Settings");
-    }
 }
 
 #[cfg(test)]

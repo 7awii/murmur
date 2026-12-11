@@ -44,6 +44,7 @@ Defined as CSS custom properties on `:root`, redefined under `@media (prefers-co
 --surface-elevated:   rgba(255, 254, 252, 0.72);
 --surface-sunken:     rgba(40, 34, 28, 0.04);     /* hover */
 --surface-sunken-strong: rgba(40, 34, 28, 0.07); /* press, and a selected nav item */
+--surface-scrim:      rgba(40, 34, 28, 0.18);     /* behind a sheet (What's new) */
 --border-hairline:    rgba(40, 34, 28, 0.09);
 --border-highlight:   rgba(255, 255, 255, 0.70);   /* top inner edge */
 --text-primary:       rgba(28, 24, 20, 0.90);
@@ -90,6 +91,7 @@ chart. A primary action that needs more weight than a secondary one gets it from
 --surface-elevated:   rgba(52, 48, 44, 0.72);
 --surface-sunken:     rgba(252, 250, 247, 0.04);     /* hover */
 --surface-sunken-strong: rgba(252, 250, 247, 0.08); /* press, and a selected nav item */
+--surface-scrim:      rgba(0, 0, 0, 0.36);         /* behind a sheet (What's new) */
 --border-hairline:    rgba(252, 250, 247, 0.10);
 --border-highlight:   rgba(252, 250, 247, 0.13);
 --text-primary:       rgba(252, 250, 247, 0.92);
@@ -477,6 +479,16 @@ A uniform row height is a constraint, not a limitation: it is what lets a list o
 ```
 
 The thread is the variable-height list the row note above asks a reason for: a bubble is as tall as what was said, so the thread is a plain scroller rather than `DataList`. It is short by construction — one conversation per dictation — so there is nothing to virtualise. It follows new words down only while the reader is already at the bottom; scrolling up to reread stops the follow, and returning to the bottom resumes it. A live bubble is `--surface-sunken` with a breathing dot (the pill's own `animate-breathe`), a final one is `--surface-sunken-strong` and selectable, a cancelled one is a quiet caption with no words — Escape means gone.
+
+### Sheet
+
+```
+--sheet-max-width:   440px        /* What's new after an update */
+--sheet-max-height:  80%          /* of the window; the body scrolls inside */
+--surface-scrim:     see §2       /* the dimmed window behind it */
+```
+
+A sheet is a centred `glass-elevated` panel over a `--surface-scrim` backdrop, entering on the `panel` spring. It is for one-time, read-and-dismiss content only — What's new after an update — never for a decision mid-dictation. Escape, the backdrop and the primary button all close it.
 
 ### Charts
 

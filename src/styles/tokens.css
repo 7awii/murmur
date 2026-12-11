@@ -26,6 +26,7 @@
   --surface-elevated: rgba(255, 254, 252, 0.72);
   --surface-sunken: rgba(40, 34, 28, 0.04);
   --surface-sunken-strong: rgba(40, 34, 28, 0.07);
+  --surface-scrim: rgba(40, 34, 28, 0.18);
   --surface-opaque: #f7f4f0;
   --surface-opaque-elevated: #fdfbf8;
 
@@ -405,6 +406,10 @@
   --chat-stick-threshold: 24px;
   --chat-composer-height: var(--control-height);
 
+  /* A centred sheet over a window (What's new). docs/04 §11. */
+  --sheet-max-width: 440px;
+  --sheet-max-height: 80%;
+
   /* The mark: the waveform at rest (docs/04 §12). Never ember — a logo that
    * looks live while nothing is happening is the same lie as a dead toggle. */
   --mark-bar-width: 2px;
@@ -436,6 +441,7 @@
     --surface-elevated: rgba(52, 48, 44, 0.72);
     --surface-sunken: rgba(252, 250, 247, 0.04);
     --surface-sunken-strong: rgba(252, 250, 247, 0.08);
+    --surface-scrim: rgba(0, 0, 0, 0.36);
     --surface-opaque: #24211e;
     --surface-opaque-elevated: #34302c;
 

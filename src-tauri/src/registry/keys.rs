@@ -2,7 +2,7 @@
  * SOURCE OF TRUTH KEYWORDS: setting_keys, DICTATION_HOTKEY, DICTATION_MODE,
  *   CAPTURE_MODE, CANCEL_COUNTDOWN_MS, TRANSCRIPTION_MODEL, LANGUAGE,
  *   AUTO_PASTE, RESTORE_CLIPBOARD, RETENTION_DAYS, LAUNCH_AT_LOGIN, OUTPUT_LANGUAGE,
- *   REVIEW_BEFORE_PASTE, CHAT_OPEN_ON_HOVER
+ *   REVIEW_BEFORE_PASTE, CHAT_OPEN_ON_HOVER, LAST_SEEN_VERSION
  * WHAT:  Every setting key in the app, as a constant.
  * WHY:   These strings are database keys. A typo in one does not fail — it
  *        reads as an absent setting and silently falls back to the default,
@@ -60,6 +60,8 @@ pub const LAUNCH_AT_LOGIN: &str = "general.launch_at_login";
 pub const BASELINE_WPM: &str = "general.baseline_wpm";
 pub const CHECK_UPDATES: &str = "general.check_updates";
 pub const ONBOARDING_COMPLETE: &str = "general.onboarding_complete";
+/// The version whose What's new the user has already seen. Internal.
+pub const LAST_SEEN_VERSION: &str = "general.last_seen_version";
 
 // ── Overlays ─────────────────────────────────────────────────────────────
 // Where each draggable overlay was left. Internal: app state, never a control.

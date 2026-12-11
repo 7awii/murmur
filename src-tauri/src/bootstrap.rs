@@ -1238,7 +1238,8 @@ pub(crate) fn code_from_name(name: &str) -> Option<Code> {
 
 /**
  * SOURCE OF TRUTH KEYWORDS: show_first_window
- * WHAT:  Opens onboarding on a fresh install, and nothing at all afterwards.
+ * WHAT:  Opens onboarding on a fresh install, the dashboard once after an
+ *        update that has unseen What's new notes, and nothing at all otherwise.
  * WHY:   Murmur is invisible until summoned — that is the product. So a normal
  *        launch shows NO window; the app lives in the menu bar and the only
  *        thing a user ever sees is the pill. Onboarding is the one exception,
@@ -1279,8 +1280,10 @@ fn show_first_window(
             }
             tracing::info!("setup is complete: microphone granted and a model installed");
         }
+        crate::ipc::commands::changelog::whats_new_at_launch(app, db, true);
         return Ok(());
     }
+    crate::ipc::commands::changelog::whats_new_at_launch(app, db, false);
 
     if let Some(window) = app.get_webview_window(ONBOARDING_WINDOW) {
         // Activate the PROCESS first. An accessory app is never frontmost, so
