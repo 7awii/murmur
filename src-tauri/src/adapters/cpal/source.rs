@@ -1,6 +1,6 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: CpalAudioSource, CpalCaptureSession, build_stream,
- *   spawn_drain, RING_CAPACITY_FRAMES, DRAIN_INTERVAL
+ *   microphone_capture
  * WHAT:  Microphone capture: opens a CoreAudio input stream, copies samples out
  *        of the realtime callback through a lock-free ring buffer, and converts
  *        them to 16kHz mono on a normal thread.
@@ -14,7 +14,8 @@
  *        So the callback does precisely one thing: copy samples into a
  *        lock-free SPSC ring buffer. Everything expensive — format conversion,
  *        downmix, resampling, metering, channel sends — happens on the drain
- *        thread, where it is allowed to be slow.
+ *        thread (adapters/cpal/drain.rs, shared with system audio), where it
+ *        is allowed to be slow.
  *
  *        A device disappearing mid-sentence is treated as a normal event, not
  *        an edge case. AirPods disconnect. The error callback reports it as
@@ -26,7 +27,6 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, SampleFormat, Stream, StreamConfig, SupportedStreamConfig};
@@ -36,26 +36,13 @@ use cpal::{Device, SampleFormat, Stream, StreamConfig, SupportedStreamConfig};
 fn device_name(device: &Device) -> Option<String> {
     device.description().ok().map(|d| d.name().to_string())
 }
-use ringbuf::traits::{Consumer, Producer, Split};
-use ringbuf::HeapRb;
+use ringbuf::traits::Producer;
 
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::ports::audio::{AudioSource, CaptureConfig, CaptureEvent, CaptureSession, SampleSender};
-use crate::types::{AudioLevel, DeviceInfo};
+use crate::types::DeviceInfo;
 
-use super::resample::{peak_of, rms_of, Resampler16k};
-
-/**
- * Two seconds of stereo 48kHz headroom. Sized so a scheduling hiccup on the
- * drain thread cannot lose audio, and so that the pre-roll in Instant mode has
- * somewhere to live. Overflow is counted and logged rather than silently
- * tolerated — dropped input is a real defect, not backpressure.
- */
-const RING_CAPACITY_FRAMES: usize = 48_000 * 2 * 2;
-
-/// How often the drain thread wakes. Short enough that the waveform tracks the
-/// voice, long enough that it is not a spin loop.
-const DRAIN_INTERVAL: Duration = Duration::from_millis(10);
+use super::drain::{capture_ring, spawn_drain};
 
 pub struct CpalAudioSource;
 
@@ -160,11 +147,9 @@ impl AudioSource for CpalAudioSource {
         let sample_format = supported.sample_format();
         let stream_config: StreamConfig = supported.into();
 
-        let ring = HeapRb::<f32>::new(RING_CAPACITY_FRAMES);
-        let (mut producer, mut consumer) = ring.split();
-
-        let overflowed = Arc::new(AtomicBool::new(false));
-        let callback_overflowed = Arc::clone(&overflowed);
+        let ring = capture_ring();
+        let mut producer = ring.producer;
+        let callback_overflowed = Arc::clone(&ring.overflowed);
         let error_sink = sink.clone();
 
         // ── The realtime callback. Read the module WHY before touching. ──
@@ -202,67 +187,17 @@ impl AudioSource for CpalAudioSource {
         })?;
 
         let stop_flag = Arc::new(AtomicBool::new(false));
-        let drain_stop = Arc::clone(&stop_flag);
 
         // ── The drain thread. Allowed to allocate, lock and log. ──
-        let drain = std::thread::Builder::new()
-            .name("murmur-audio-drain".into())
-            .spawn(move || {
-                let mut resampler = match Resampler16k::new(native_rate, channels) {
-                    Ok(resampler) => resampler,
-                    Err(err) => {
-                        let _ = sink.try_send(CaptureEvent::Lost(err));
-                        return;
-                    }
-                };
-
-                let mut scratch = vec![0.0_f32; 8192];
-
-                while !drain_stop.load(Ordering::Relaxed) {
-                    let read = consumer.pop_slice(&mut scratch);
-
-                    if read == 0 {
-                        std::thread::sleep(DRAIN_INTERVAL);
-                        continue;
-                    }
-
-                    if overflowed.swap(false, Ordering::Relaxed) {
-                        tracing::warn!(
-                            "audio ring buffer overflowed — samples were dropped before conversion"
-                        );
-                    }
-
-                    match resampler.push(&scratch[..read]) {
-                        Ok(samples) if samples.is_empty() => {}
-                        Ok(samples) => {
-                            let level = AudioLevel {
-                                rms: rms_of(&samples),
-                                peak: peak_of(&samples),
-                            };
-                            // Levels are droppable: a missed meter frame is
-                            // invisible, whereas blocking here would add
-                            // latency to the audio path itself.
-                            let _ = sink.try_send(CaptureEvent::Level(level));
-
-                            if sink.try_send(CaptureEvent::Samples(samples)).is_err() {
-                                tracing::warn!("capture consumer is not keeping up");
-                            }
-                        }
-                        Err(err) => {
-                            let _ = sink.try_send(CaptureEvent::Lost(err));
-                            return;
-                        }
-                    }
-                }
-
-                tracing::debug!(
-                    pending_frames = resampler.pending_frames(),
-                    "audio drain thread stopped"
-                );
-            })
-            .map_err(|err| {
-                AppError::internal(err).with_detail("could not spawn the audio drain thread")
-            })?;
+        let drain = spawn_drain(
+            "murmur-audio-drain",
+            ring.consumer,
+            ring.overflowed,
+            Arc::clone(&stop_flag),
+            native_rate,
+            channels,
+            sink,
+        )?;
 
         Ok(Box::new(CpalCaptureSession {
             stream: Some(stream),
@@ -469,17 +404,6 @@ fn device_error(err: cpal::Error) -> AppError {
 mod tests {
     use super::*;
     use crate::types::TARGET_SAMPLE_RATE;
-
-    #[test]
-    fn the_ring_holds_at_least_a_second_of_the_worst_case_device() {
-        // 48kHz stereo is the common worst case. A drain thread stall shorter
-        // than this cannot lose audio.
-        let one_second_stereo_48k = 48_000 * 2;
-        assert!(
-            RING_CAPACITY_FRAMES >= one_second_stereo_48k,
-            "the ring buffer is too small to absorb a scheduling hiccup"
-        );
-    }
 
     #[test]
     fn listing_devices_does_not_error_on_this_machine() -> AppResult<()> {

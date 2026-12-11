@@ -27,6 +27,7 @@ import { useCommand, type CommandState } from "./ipc";
 const PERMISSION_LABEL: Readonly<Record<OsPermission, string>> = {
   MICROPHONE: "Microphone",
   ACCESSIBILITY: "Accessibility",
+  SCREEN_RECORDING: "Screen & System Audio Recording",
 };
 
 export function permissionLabel(permission: OsPermission): string {

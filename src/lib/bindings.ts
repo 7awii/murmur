@@ -270,7 +270,9 @@ export type CapabilityKey =
 /**  Threads of dictations — and later meetings and AI replies. */
 "CONVERSATIONS" | 
 /**  Floating windows over every app: the pill, the bubble, the chat. */
-"OVERLAYS";
+"OVERLAYS" | 
+/**  Recording a meeting: your microphone plus what the Mac is playing. */
+"MEETINGS";
 
 /**
  * 
@@ -736,7 +738,12 @@ export type ErrorCode = "MICROPHONE_DENIED" | "ACCESSIBILITY_DENIED" |
  *  back yet. Distinct from Denied, which means the user already said no.
  *  See AppError::microphone_pending.
  */
-"MICROPHONE_PENDING" | "AUDIO_DEVICE_UNAVAILABLE" | "AUDIO_DEVICE_LOST" | 
+"MICROPHONE_PENDING" | 
+/**
+ *  System audio (the other side of a meeting) needs Screen & System Audio
+ *  Recording. See AppError::screen_recording_denied.
+ */
+"SCREEN_RECORDING_DENIED" | "AUDIO_DEVICE_UNAVAILABLE" | "AUDIO_DEVICE_LOST" | 
 /**
  *  The device opened and delivered pure silence — the capture path is
  *  broken rather than the room being quiet. See AppError::microphone_silent.
@@ -1140,7 +1147,12 @@ export type OsPermission = "MICROPHONE" |
  *  Required for synthetic keystrokes. Its absence degrades paste to
  *  clipboard-only; it never blocks recording.
  */
-"ACCESSIBILITY";
+"ACCESSIBILITY" | 
+/**
+ *  "Screen & System Audio Recording". Required to hear the OTHER side of a
+ *  meeting (system audio through ScreenCaptureKit); dictation never needs it.
+ */
+"SCREEN_RECORDING";
 
 export type PermissionInput = {
 	permission: OsPermission,
@@ -1208,7 +1220,9 @@ export type PillWordsChanged = {
  *  *        x-apple.systempreferences URL by the macOS adapter.
  *  
  */
-export type PrivacyPane = "MICROPHONE" | "ACCESSIBILITY";
+export type PrivacyPane = "MICROPHONE" | "ACCESSIBILITY" | 
+/**  Privacy & Security > Screen & System Audio Recording. */
+"SCREEN_RECORDING";
 
 export type PurgeHistoryInput = {
 	/**  0 means keep everything forever. */

@@ -84,6 +84,14 @@ objc2 = "0.6.4"
 objc2-app-kit = "0.3.2"
 objc2-av-foundation = { version = "0.3.2", features = ["AVCaptureDevice", "AVMediaFormat"] }
 objc2-foundation = "0.3.2"
+# System audio for meetings (ticket #33): ScreenCaptureKit audio output, read
+# out of CoreMedia sample buffers. Same objc2 0.3 family as above; only the
+# features the system-audio adapter touches.
+objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = ["std", "SCShareableContent", "SCStream", "block2", "dispatch2", "objc2-core-media", "objc2-core-graphics"] }
+objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMSampleBuffer", "CMFormatDescription", "CMBlockBuffer", "CMTime", "objc2-core-audio-types"] }
+objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
+objc2-core-foundation = "0.3.2"
+dispatch2 = "0.3.1"
 
 [dev-dependencies]
 tokio = { version = "1.53.1", features = ["rt", "macros"] }

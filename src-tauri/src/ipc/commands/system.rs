@@ -36,7 +36,7 @@ pub async fn check_permissions(
 ) -> Result<Vec<PermissionReport>, AppError> {
     execute(&state, CHECK, (), |ctx, ()| async move {
         let provider = &ctx.ports().permissions;
-        Ok([OsPermission::Microphone, OsPermission::Accessibility]
+        Ok(OsPermission::ALL
             .into_iter()
             .map(|permission| PermissionReport {
                 permission,
@@ -90,11 +90,7 @@ pub async fn open_privacy_pane(
     input: PermissionInput,
 ) -> Result<(), AppError> {
     execute(&state, OPEN_PANE, input, |ctx, input| async move {
-        let pane = match input.permission {
-            OsPermission::Microphone => crate::error::PrivacyPane::Microphone,
-            OsPermission::Accessibility => crate::error::PrivacyPane::Accessibility,
-        };
-        ctx.ports().permissions.open_privacy_pane(pane)
+        ctx.ports().permissions.open_privacy_pane(input.permission.pane())
     })
     .await
 }

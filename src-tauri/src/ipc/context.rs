@@ -48,7 +48,11 @@ use crate::types::{EngineState, ModelId, SessionState};
 #[derive(Clone)]
 pub struct Ports {
     pub engine: Arc<dyn TranscriptionEngine>,
+    /// The microphone. The dictation source.
     pub audio: Arc<dyn AudioSource>,
+    /// What the Mac is playing — the other side of a meeting. Never used for
+    /// dictation; meeting mode pairs it with `audio`.
+    pub system_audio: Arc<dyn AudioSource>,
     pub enhancer: Arc<dyn TextEnhancer>,
     pub injector: Arc<dyn TextInjector>,
     pub models: Arc<dyn ModelStore>,

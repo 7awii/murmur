@@ -695,6 +695,24 @@ fn build_capabilities() -> Vec<Capability> {
                 remembered_position(keys::OVERLAY_BUBBLE_POSITION, "Bubble position"),
             ],
         },
+        /*
+         * SOURCE OF TRUTH KEYWORDS: meetings_capability, ScreenRecording
+         * Declared ahead of meeting mode (ticket #34) so the grant it needs is
+         * known to the factory preflight, the permission watcher and
+         * onboarding from the start. Both sides of a call: the microphone (Me)
+         * and system audio through ScreenCaptureKit (Others).
+         */
+        Capability {
+            key: CapabilityKey::Meetings,
+            name: text("Meetings"),
+            description: text("Record both sides of a call — your microphone and what your Mac plays — transcribed on this Mac."),
+            requires: vec![OsPermission::Microphone, OsPermission::ScreenRecording],
+            engine_needs: vec![],
+            nav: None,
+            hotkey: None,
+            metrics: vec![],
+            settings: vec![],
+        },
         Capability {
             key: CapabilityKey::Updates,
             name: text("Updates"),

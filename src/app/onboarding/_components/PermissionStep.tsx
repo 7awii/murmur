@@ -1,8 +1,8 @@
 /**
  * SOURCE OF TRUTH KEYWORDS: PermissionStep, PermissionReport, PermissionState,
  *   requestPermission, openPrivacyPane, NOT_DETERMINED, DENIED, focus-recheck
- * WHAT:  The permission step: microphone and accessibility, each with the one
- *        action that can actually change its state.
+ * WHAT:  The permission step: microphone, accessibility and screen & system
+ *        audio recording, each with the one action that can change its state.
  * WHY:   NOT_DETERMINED is the only state where a prompt is possible — macOS
  *        shows the system dialog exactly once per bundle and signature. After a
  *        denial another "Allow" button would do nothing at all, so the UI offers
@@ -11,7 +11,9 @@
  *        on window focus because the user grants it in System Settings, in
  *        another app, and returns expecting this screen to have noticed.
  *        Accessibility is explicitly optional: without it delivery degrades to
- *        clipboard-only, which is a success, not a failure.
+ *        clipboard-only, which is a success, not a failure. Screen Recording is
+ *        optional too: only meetings use it, to hear the other side of a call,
+ *        and macOS applies it after Murmur is reopened.
  * WHERE: Step one of onboarding.
  */
 
@@ -29,6 +31,11 @@ const PERMISSION_COPY: Readonly<Record<OsPermission, { label: string; why: strin
   ACCESSIBILITY: {
     label: "Accessibility",
     why: "Lets Murmur paste for you. Without it, your words still go to the clipboard.",
+    required: false,
+  },
+  SCREEN_RECORDING: {
+    label: "Screen & System Audio Recording",
+    why: "Lets meetings hear the other side of a call. Audio stays on this Mac; nothing on your screen is kept.",
     required: false,
   },
 };

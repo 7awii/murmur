@@ -21,7 +21,7 @@
 
 use std::future::Future;
 
-use crate::error::{AppError, AppResult, ErrorCode, ErrorAction, PrivacyPane};
+use crate::error::{AppError, AppResult, ErrorAction, ErrorCode};
 use crate::ports::permissions::{OsPermission, PermissionState};
 use crate::registry::{self, CapabilityKey};
 
@@ -252,6 +252,7 @@ fn preflight_permissions(state: &AppState, key: CapabilityKey) -> AppResult<()> 
             }
             (OsPermission::Microphone, _) => AppError::microphone_denied(),
             (OsPermission::Accessibility, _) => AppError::accessibility_denied(),
+            (OsPermission::ScreenRecording, _) => AppError::screen_recording_denied(),
         });
     }
 
@@ -262,16 +263,14 @@ fn preflight_permissions(state: &AppState, key: CapabilityKey) -> AppResult<()> 
 /// used by onboarding, which reports state rather than refusing to run.
 pub fn permission_action(permission: OsPermission) -> ErrorAction {
     ErrorAction::OpenPrivacyPane {
-        pane: match permission {
-            OsPermission::Microphone => PrivacyPane::Microphone,
-            OsPermission::Accessibility => PrivacyPane::Accessibility,
-        },
+        pane: permission.pane(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::PrivacyPane;
 
     struct Input {
         value: i64,

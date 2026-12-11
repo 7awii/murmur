@@ -1,6 +1,7 @@
 /*!
  * SOURCE OF TRUTH KEYWORDS: PermissionProvider, OsPermission, PermissionState,
- *   check_permission, request_permission, open_privacy_pane
+ *   check_permission, request_permission, open_privacy_pane, OsPermission::ALL,
+ *   OsPermission::pane
  * WHAT:  The trait for reading and requesting OS-level permissions.
  * WHY:   A sixth port beyond the five in the technical plan, and it earns its
  *        place: the command factory runs a permission preflight on every call,
@@ -33,6 +34,43 @@ pub enum OsPermission {
     /// Required for synthetic keystrokes. Its absence degrades paste to
     /// clipboard-only; it never blocks recording.
     Accessibility,
+    /// "Screen & System Audio Recording". Required to hear the OTHER side of a
+    /// meeting (system audio through ScreenCaptureKit); dictation never needs it.
+    ScreenRecording,
+}
+
+impl OsPermission {
+    /**
+     * SOURCE OF TRUTH KEYWORDS: OsPermission::ALL, every_permission
+     * WHAT:  Every grant the app knows about, in display order.
+     * WHY:   The startup log, the permission watcher and `check_permissions`
+     *        each used to spell out their own list, so a new grant had to be
+     *        remembered in three places — and a grant missing from the watcher
+     *        is one the UI never hears change. One list, read by all three.
+     * WHERE: bootstrap::report_permissions, bootstrap::watch_permissions,
+     *        ipc/commands/system.rs check_permissions.
+     */
+    pub const ALL: [OsPermission; 3] = [
+        OsPermission::Microphone,
+        OsPermission::Accessibility,
+        OsPermission::ScreenRecording,
+    ];
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: OsPermission::pane, permission_to_pane
+     * WHAT:  The System Settings pane that grants this permission.
+     * WHY:   The one mapping from a grant to its recovery. The factory's error
+     *        action and the `open_privacy_pane` command both need it; two
+     *        copies of a match are two places for a new grant to be forgotten.
+     * WHERE: ipc/factory.rs permission_action, ipc/commands/system.rs.
+     */
+    pub fn pane(self) -> PrivacyPane {
+        match self {
+            OsPermission::Microphone => PrivacyPane::Microphone,
+            OsPermission::Accessibility => PrivacyPane::Accessibility,
+            OsPermission::ScreenRecording => PrivacyPane::ScreenRecording,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -101,4 +139,18 @@ pub trait PermissionProvider: Send + Sync {
 
     /// Deep-link into System Settings. The only recovery from a denial.
     fn open_privacy_pane(&self, pane: PrivacyPane) -> AppResult<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_permission_maps_to_its_own_pane() {
+        let panes: Vec<PrivacyPane> = OsPermission::ALL.iter().map(|p| p.pane()).collect();
+        for (i, pane) in panes.iter().enumerate() {
+            assert!(!panes[i + 1..].contains(pane), "{pane:?} is the pane of two permissions");
+        }
+        assert_eq!(OsPermission::ScreenRecording.pane(), PrivacyPane::ScreenRecording);
+    }
 }

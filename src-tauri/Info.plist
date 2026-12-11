@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   SOURCE OF TRUTH KEYWORDS: NSMicrophoneUsageDescription, LSUIElement,
-    Info.plist, TCC, accessory
+    Info.plist, TCC, accessory, NSScreenCaptureUsageDescription
   WHAT:  macOS bundle keys Tauri merges into the generated Info.plist.
   WHY:   NSMicrophoneUsageDescription is NOT optional. Without it the app does
          not get DENIED microphone access — the process is killed by the OS on
          first access, which presents as a crash with no message.
+         NSScreenCaptureUsageDescription is the reason shown for Screen & System
+         Audio Recording, which meetings need to hear the other side of a call
+         (ScreenCaptureKit audio). Dictation never asks for it.
          LSUIElement keeps Murmur out of the Dock and the app switcher, which
          is what makes it a background utility rather than a window you manage.
   WHERE: Merged at bundle time; read by the OS, never by our code.
@@ -14,6 +17,8 @@
 <dict>
     <key>NSMicrophoneUsageDescription</key>
     <string>Murmur needs your microphone to turn what you say into text. Audio is transcribed on this Mac and is never uploaded.</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>Murmur records your meetings' system audio on this Mac; it never leaves your computer.</string>
     <key>LSUIElement</key>
     <true/>
 </dict>

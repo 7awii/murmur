@@ -25,7 +25,7 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 
 use crate::adapters;
 use crate::adapters::cpal::CpalAudioSource;
-use crate::adapters::macos::{MacosInjector, MacosPermissions};
+use crate::adapters::macos::{MacosInjector, MacosPermissions, SystemAudioSource};
 use crate::adapters::rules::RuleEnhancer;
 use crate::config::AppPaths;
 use crate::db::Database;
@@ -56,7 +56,7 @@ use crate::types::{HotkeyBinding, KeyModifier, RecordingMode, SettingValue};
  * WHERE: Called once from setup, after the ports exist.
  */
 fn report_permissions(ports: &Ports) {
-    for permission in [OsPermission::Microphone, OsPermission::Accessibility] {
+    for permission in OsPermission::ALL {
         let state = ports.permissions.check(permission);
         tracing::info!(?permission, ?state, "permission at startup");
     }
@@ -298,6 +298,9 @@ fn build_ports(
     Ok(Ports {
         engine,
         audio: Arc::new(CpalAudioSource::new()),
+        // Construction is free: nothing touches ScreenCaptureKit (or asks for
+        // Screen Recording) until a meeting calls `start`.
+        system_audio: Arc::new(SystemAudioSource::new()),
         enhancer: Arc::new(RuleEnhancer::new()),
         injector: Arc::new(MacosInjector::new(MacosPermissions::new())),
         models,
@@ -1465,7 +1468,7 @@ fn watch_permissions(app: &AppHandle) {
             let permissions = Arc::clone(&state.ports.permissions);
 
             let reports: Vec<PermissionReport> =
-                [OsPermission::Microphone, OsPermission::Accessibility]
+                OsPermission::ALL
                     .into_iter()
                     .map(|permission| PermissionReport {
                         permission,
@@ -2307,6 +2310,23 @@ mod tests {
             config.contains("\"entitlements\": \"entitlements.plist\""),
             "tauri.conf.json must reference entitlements.plist or it is never applied"
         );
+    }
+
+    /**
+     * SOURCE OF TRUTH KEYWORDS: usage_descriptions, NSScreenCaptureUsageDescription
+     * WHAT:  Info.plist must explain every TCC grant the app asks for.
+     * WHY:   Without NSMicrophoneUsageDescription the process is killed on first
+     *        microphone access; a Screen Recording prompt without its reason
+     *        leaves the user guessing why a dictation app wants their screen.
+     * WHERE: Guards src-tauri/Info.plist.
+     */
+    #[test]
+    fn the_bundle_explains_every_permission_it_asks_for() {
+        let plist = include_str!("../Info.plist");
+        for key in ["NSMicrophoneUsageDescription", "NSScreenCaptureUsageDescription"] {
+            assert!(plist.contains(&format!("<key>{key}</key>")), "Info.plist lacks {key}");
+        }
+        assert!(plist.contains("system audio on this Mac; it never leaves your computer."));
     }
 
     #[test]
