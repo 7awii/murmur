@@ -2,7 +2,7 @@
  * SOURCE OF TRUTH KEYWORDS: setting_keys, DICTATION_HOTKEY, DICTATION_MODE,
  *   CAPTURE_MODE, CANCEL_COUNTDOWN_MS, TRANSCRIPTION_MODEL, LANGUAGE,
  *   AUTO_PASTE, RESTORE_CLIPBOARD, RETENTION_DAYS, LAUNCH_AT_LOGIN, OUTPUT_LANGUAGE,
- *   REVIEW_BEFORE_PASTE
+ *   REVIEW_BEFORE_PASTE, CHAT_OPEN_ON_HOVER
  * WHAT:  Every setting key in the app, as a constant.
  * WHY:   These strings are database keys. A typo in one does not fail — it
  *        reads as an absent setting and silently falls back to the default,
@@ -64,8 +64,12 @@ pub const ONBOARDING_COMPLETE: &str = "general.onboarding_complete";
 // ── Overlays ─────────────────────────────────────────────────────────────
 // Where each draggable overlay was left. Internal: app state, never a control.
 pub const OVERLAY_BUBBLE_POSITION: &str = "overlay.bubble.position";
-pub const OVERLAY_CHAT_POSITION: &str = "overlay.chat.position";
+// `overlay.chat.position` was here. The chat is anchored to the bubble now
+// (registry/overlays.rs, anchored_to), so it has no place of its own; an old
+// stored row is ignored as undeclared.
 /// The floating bubble is on (shown at launch and kept while Murmur runs).
 pub const BUBBLE_ENABLED: &str = "bubble.enabled";
 /// The pill shows the latest live words beside its waveform while recording.
 pub const PILL_SHOW_LIVE_WORDS: &str = "pill.show_live_words";
+/// Resting on the bubble opens the chat; leaving both closes it (overlay/hover.rs).
+pub const CHAT_OPEN_ON_HOVER: &str = "chat.open_on_hover";

@@ -109,6 +109,15 @@ export const commands = {
 	 *  
 	 */
 	openSettings: () => typedError<null, AppError>(__TAURI_INVOKE("open_settings")),
+	/**  The header's one read on mount; ChatHoverChanged carries every change. */
+	getChatHover: () => typedError<ChatHoverView, AppError>(__TAURI_INVOKE("get_chat_hover")),
+	/**  The header's pin: a pinned chat is never closed by the pointer leaving. */
+	setChatPinned: (input: ChatPinInput) => typedError<null, AppError>(__TAURI_INVOKE("set_chat_pinned", { input })),
+	/**
+	 *  Something in the page (a menu) opened or closed; while open, leaving does
+	 *  not close a hover-opened chat.
+	 */
+	setChatHold: (input: ChatHoldInput) => typedError<null, AppError>(__TAURI_INVOKE("set_chat_hold", { input })),
 	/**
 	 * 
 	 *  * WHAT:  The running version, with no network request.
@@ -127,6 +136,7 @@ export const commands = {
 /** Events */
 export const events = {
 	audioLevelChanged: makeEvent<AudioLevelChanged>("audio-level-changed"),
+	chatHoverChanged: makeEvent<ChatHoverChanged>("chat-hover-changed"),
 	conversationUpdated: makeEvent<ConversationUpdated>("conversation-updated"),
 	engineStateChanged: makeEvent<EngineStateChanged>("engine-state-changed"),
 	messageUpserted: makeEvent<MessageUpserted>("message-upserted"),
@@ -261,6 +271,61 @@ export type CapabilityKey =
 "CONVERSATIONS" | 
 /**  Floating windows over every app: the pill, the bubble, the chat. */
 "OVERLAYS";
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ChatHold, chat_hold, hold_chat_open
+ *  * WHAT:  Something in the chat window that must keep a hover-opened chat open
+ *  *        while it lasts, reported by the chat webview.
+ *  * WHY:   The hover owner (overlay/hover.rs) sees the pointer, not the page:
+ *  *        only the page knows a menu is open. The correction field is NOT here —
+ *  *        set_chat_text_input already tells Rust, and the hover owner listens to
+ *  *        that one report rather than a second copy of it.
+ *  * WHERE: set_chat_hold (ipc/commands/chat_hover.rs), from src/app/chat/Chat.tsx.
+ *  
+ */
+export type ChatHold = 
+/**  The header's dictation menu is open; its list can reach past the window. */
+"MENU";
+
+export type ChatHoldInput = {
+	hold: ChatHold,
+	active: boolean,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ChatHoverChanged, chat_pin_event
+ *  * WHAT:  Hover-to-open was turned on or off, or the chat was pinned/unpinned.
+ *  * WHY:   The pin lives in Rust (overlay/hover.rs) because Rust decides when the
+ *  *        chat closes; the header only draws it.
+ *  * WHERE: Emitted by overlay/hover.rs; consumed by src/app/chat (useChatHover).
+ *  
+ */
+export type ChatHoverChanged = {
+	hover: ChatHoverView,
+};
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: ChatHoverView, chat_pinned, open_on_hover_view
+ *  * WHAT:  What the chat header draws about hover: whether hover-to-open is on
+ *  *        (`chat.open_on_hover`) and whether the chat is pinned open.
+ *  * WHY:   Rust owns both; the header's pin draws this and asks Rust to change
+ *  *        it, never keeping its own copy. The pin is session state, not a
+ *  *        preference: it is in memory and starts off at every launch, like the
+ *  *        chat itself starts closed.
+ *  * WHERE: get_chat_hover and ChatHoverChanged; read by src/app/chat.
+ *  
+ */
+export type ChatHoverView = {
+	enabled: boolean,
+	pinned: boolean,
+};
+
+export type ChatPinInput = {
+	pinned: boolean,
+};
 
 export type ChatTextInputInput = {
 	/**  True while a field in the chat is open for typing. */

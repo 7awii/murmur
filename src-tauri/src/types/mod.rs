@@ -42,7 +42,10 @@ pub use engine_state::EngineState;
 pub use metrics::{
     ActivityDay, LanguageCount, LatencyStage, LatencySummary, MetricSample, StatsSummary,
 };
-pub use overlay::{OverlayAnchor, OverlayKey, OverlayMaterial, OverlayPosition, ScreenArea};
+pub use overlay::{
+    ChatHold, ChatHoverView, OverlayAnchor, OverlayKey, OverlayMaterial, OverlayPosition,
+    ScreenArea,
+};
 pub use session::{
     DeliveryKind, RecordingMode, SessionId, SessionOutcome, SessionState, SessionSummary,
     TextInsertion,
