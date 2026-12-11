@@ -102,6 +102,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::updates::get_app_version,
             commands::updates::check_for_update,
             commands::updates::install_update,
+            // What's new
+            commands::changelog::get_changelog,
+            commands::changelog::get_whats_new,
+            commands::changelog::mark_whats_new_seen,
         ])
         .events(collect_events![
             events::SessionStateChanged,

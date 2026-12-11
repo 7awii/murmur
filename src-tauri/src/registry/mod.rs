@@ -695,6 +695,41 @@ fn build_capabilities() -> Vec<Capability> {
                 remembered_position(keys::OVERLAY_BUBBLE_POSITION, "Bubble position"),
             ],
         },
+        /*
+         * SOURCE OF TRUTH KEYWORDS: changelog_capability, whats_new_nav
+         * What's new: the bundled CHANGELOG.md as a page, and the one-time
+         * sheet after an update. Which version was last seen is app state.
+         */
+        Capability {
+            key: CapabilityKey::Changelog,
+            name: text("What's new"),
+            description: text("What changed in this version of Murmur, and in every version before it."),
+            requires: vec![],
+            engine_needs: vec![],
+            nav: Some(NavDef {
+                label: text("What's new"),
+                route: text("whats-new"),
+                icon: text("Sparkles"),
+                order: 32,
+            }),
+            hotkey: None,
+            metrics: vec![],
+            settings: vec![internal(SettingDef {
+                key: text(keys::LAST_SEEN_VERSION),
+                label: text("Last seen version"),
+                description: text("The version whose What's new has been shown."),
+                section: SettingSection::General,
+                kind: SettingKind::Text {
+                    placeholder: None,
+                    max_len: Some(32),
+                },
+                default: SettingValue::Text(String::new()),
+                requires_engine: vec![],
+                requires_permission: vec![],
+                advanced: false,
+                internal: false,
+            })],
+        },
         Capability {
             key: CapabilityKey::Updates,
             name: text("Updates"),
@@ -844,6 +879,7 @@ mod tests {
             vec![
                 keys::ONBOARDING_COMPLETE,
                 keys::OVERLAY_BUBBLE_POSITION,
+                keys::LAST_SEEN_VERSION,
             ]
         );
     }
@@ -883,6 +919,7 @@ mod tests {
             keys::BUBBLE_ENABLED,
             keys::PILL_SHOW_LIVE_WORDS,
             keys::CHAT_OPEN_ON_HOVER,
+            keys::LAST_SEEN_VERSION,
         ] {
             assert!(
                 setting_def(key).is_some(),

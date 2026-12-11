@@ -131,6 +131,15 @@ export const commands = {
 	getAppVersion: () => typedError<string, AppError>(__TAURI_INVOKE("get_app_version")),
 	checkForUpdate: () => typedError<UpdateCheck, AppError>(__TAURI_INVOKE("check_for_update")),
 	installUpdate: () => typedError<null, AppError>(__TAURI_INVOKE("install_update")),
+	/**  The What's new page: this build's release first, then every older one. */
+	getChangelog: () => typedError<Changelog, AppError>(__TAURI_INVOKE("get_changelog")),
+	/**  The one-time sheet: releases since the last one seen, or None. */
+	getWhatsNew: () => typedError<{
+	current_version: string,
+	releases: ChangelogRelease[],
+} | null, AppError>(__TAURI_INVOKE("get_whats_new")),
+	/**  Dismissing the sheet: the running version has now been seen. */
+	markWhatsNewSeen: () => typedError<null, AppError>(__TAURI_INVOKE("mark_whats_new_seen")),
 };
 
 /** Events */
@@ -231,6 +240,16 @@ export type BubbleClickInput = {
 
 /**
  * 
+ *  * SOURCE OF TRUTH KEYWORDS: CalloutTone, callout
+ *  * WHAT:  The kind of boxed note a `> **Tip:**` style blockquote becomes.
+ *  * WHY:   Help articles lean on these for "watch out for this", so the tone is
+ *  *        modelled and styled from tokens rather than left as a plain quote.
+ *  
+ */
+export type CalloutTone = "TIP" | "NOTE" | "IMPORTANT" | "WARNING";
+
+/**
+ * 
  *  * SOURCE OF TRUTH KEYWORDS: Capability
  *  * WHAT:  One feature of the app, completely described.
  *  * WHERE: The elements of registry::CAPABILITIES.
@@ -270,7 +289,38 @@ export type CapabilityKey =
 /**  Threads of dictations — and later meetings and AI replies. */
 "CONVERSATIONS" | 
 /**  Floating windows over every app: the pill, the bubble, the chat. */
-"OVERLAYS";
+"OVERLAYS" | 
+/**  What changed in each version, and the one-time sheet after an update. */
+"CHANGELOG";
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: Changelog
+ *  * WHAT:  What the app shows: the running version, then the releases to list —
+ *  *        the running one first, then every older one.
+ *  * WHY:   The running version comes from updates::app_version, the same owner
+ *  *        as the About row and the tray, so the page can never claim a version
+ *  *        that is not the one installed.
+ *  
+ */
+export type Changelog = {
+	current_version: string,
+	releases: ChangelogRelease[],
+};
+
+/**  One `## [x.y.z] - date` entry. */
+export type ChangelogRelease = {
+	version: string,
+	/**  The release date as written, or None while it is not released yet. */
+	date: string | null,
+	sections: ChangelogSection[],
+};
+
+/**  One `### Added` / `### Fixed` group of a release. */
+export type ChangelogSection = {
+	title: string,
+	body: MarkdownBlock[],
+};
 
 /**
  * 
@@ -934,6 +984,42 @@ export type LiveTranscript = {
 	language: LanguageCode | null,
 	is_final: boolean,
 };
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: MarkdownBlock
+ *  * WHAT:  One block of a document.
+ *  * WHY:   List items hold inline content only — the subset our documents use —
+ *  *        which keeps the renderer flat and the parser small.
+ *  
+ */
+export type MarkdownBlock = { kind: "HEADING"; level: number; children: MarkdownInline[] } | { kind: "PARAGRAPH"; children: MarkdownInline[] } | { kind: "LIST"; ordered: boolean; start: number; items: MarkdownInline[][] } | { kind: "CODE_BLOCK"; language: string | null; code: string } | 
+/**  `> **Tip:** …` — the label is removed from the body and carried as `tone`. */
+{ kind: "CALLOUT"; tone: CalloutTone; children: MarkdownBlock[] } | { kind: "QUOTE"; children: MarkdownBlock[] } | { kind: "RULE" };
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: MarkdownInline
+ *  * WHAT:  A run of text inside a block.
+ *  
+ */
+export type MarkdownInline = { kind: "TEXT"; text: string } | { kind: "STRONG"; children: MarkdownInline[] } | { kind: "EMPHASIS"; children: MarkdownInline[] } | { kind: "CODE"; text: string } | { kind: "LINK"; to: MarkdownLink; children: MarkdownInline[] };
+
+/**
+ * 
+ *  * SOURCE OF TRUTH KEYWORDS: MarkdownLink
+ *  * WHAT:  Where a link goes, already vetted.
+ *  * WHY:   Only http(s) and mailto open outside the app, through the system
+ *  *        opener; `help:<id>` jumps to a Help article. Anything else
+ *  *        (javascript:, file:, relative paths) is not a link at all — its label
+ *  *        is kept as text.
+ *  
+ */
+export type MarkdownLink = 
+/**  A web page or mail address, opened in the user's browser / mail app. */
+{ kind: "EXTERNAL"; url: string } | 
+/**  Another Help article, by its front-matter id. */
+{ kind: "HELP"; article_id: string };
 
 /**
  * 

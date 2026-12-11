@@ -11,6 +11,7 @@
  */
 
 pub mod audio;
+pub mod changelog;
 pub mod conversation;
 pub mod dictionary;
 pub mod engine;
@@ -26,6 +27,7 @@ pub mod transcript;
 pub mod voice_command;
 
 pub use audio::{AudioChunk, AudioLevel, CaptureMode, ChunkKind, DeviceInfo, TARGET_SAMPLE_RATE};
+pub use changelog::{Changelog, ChangelogRelease, ChangelogSection};
 pub use conversation::{
     Conversation, ConversationCursor, ConversationId, ConversationKind, ConversationMessage,
     ConversationPage, ConversationThread, MessageId, MessageKind,

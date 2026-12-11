@@ -11,4 +11,5 @@
  *        registry validation (help_article ids).
  */
 
+pub mod changelog;
 pub mod markdown;
