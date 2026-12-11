@@ -17,6 +17,7 @@ pub mod engine;
 pub mod engine_state;
 pub mod language;
 pub mod metrics;
+pub mod markdown;
 pub mod numeric;
 pub mod overlay;
 pub mod session;
@@ -32,6 +33,7 @@ pub use conversation::{
 pub use dictionary::{
     DictionaryEntry, DictionaryId, DictionaryWrite, DictionaryWriteOutcome, MatchKind,
 };
+pub use markdown::{CalloutTone, MarkdownBlock, MarkdownDoc, MarkdownInline, MarkdownLink};
 pub use language::{language_label, language_options, LanguageOption, AUTO_LANGUAGE};
 pub use engine::{
     is_slow_hardware, DownloadProgress, EngineCapabilities, EngineFeature, EngineId,

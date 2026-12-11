@@ -10,6 +10,8 @@
 
 // ── Infrastructure ───────────────────────────────────────────────────────
 pub mod config;
+/// Bundled Markdown: the parser, the changelog and the Help articles.
+pub mod content;
 pub mod db;
 pub mod error;
 pub mod telemetry;

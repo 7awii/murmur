@@ -39,7 +39,7 @@ const SRC_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
  */
 const LAYER_ORDER: &[&[&str]] = &[
     // Infrastructure: knows about nothing above it.
-    &["config", "db", "error", "telemetry", "types"],
+    &["config", "content", "db", "error", "telemetry", "types"],
     // Contracts.
     &["ports"],
     // Implementations of those contracts.
